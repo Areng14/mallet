@@ -10,12 +10,12 @@ export function graded(c: Vec3): Vec3 {
   // Turns around the brightness most of a dim room has, and lets go toward white, where shadows on bright walls would be lost.
   const hold = 1 - ease((m - 0.35) / 0.5), bent = m + CONTRAST * hold * (ease(m ** P) ** (1 / P) - m), k = bent * (1 + LIFT * hold * (1 - bent) ** 2 * Math.min(1, bent / 0.12));
   const top = Math.max(...c), low = Math.min(...c);
-  // Colours that are strong already, such as portals and lasers, get no more.
-  const sat = 1 + (SATURATION - 1) * (1 - (top - low) / top), warm = SPLIT * (2 * Math.max(0, Math.min(1, (k - 0.05) / 0.45)) - 1) * Math.min(1, k / 0.08) * (1 - k);
+  // Colours that are strong already, such as portals and lasers, get no more, and neither do bright walls.
+  const sat = 1 + (SATURATION - 1) * hold * (1 - (top - low) / top), warm = SPLIT * (2 * Math.max(0, Math.min(1, (k - 0.05) / 0.45)) - 1) * Math.min(1, k / 0.08) * (1 - k);
   return c.map((v, i) => Math.max(0, Math.min(1, (m + (v - m) * sat) * k / m + [1, 0.15, -1][i] * warm))) as Vec3;
 }
 /** The same for every map, so that the game may keep one it has read already. A new name goes with new colours. */
-export const GRADE = 'materials/correction/mallet_look_1.raw';
+export const GRADE = 'materials/correction/mallet_look_2.raw';
 export function gradeFile(): Uint8Array {
   const o = new Uint8Array(N ** 3 * 3); let i = 0;
   for (let b = 0; b < N; b++) for (let g = 0; g < N; g++) for (let r = 0; r < N; r++) for (const v of graded([r / (N - 1), g / (N - 1), b / (N - 1)])) o[i++] = Math.round(v * 255);
