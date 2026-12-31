@@ -1,0 +1,7 @@
+node_modules/
+dist/
+shots/
+*.exe
+/recordings/
+/lighting-check/
+/Valve vs mrad.html

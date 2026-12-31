@@ -1,0 +1,20 @@
+import { type ToolInfo, b, n, obj, ref, s, vec } from '../schema';
+
+/** Logic gates, connections, visgroups, groups, what is shown, prefabs and the connection graph. */
+export const entitiesTools: ToolInfo[] = [
+  { name: 'gate', title: 'Logic gates', description: 'Makes and changes logic gates: one entity with lettered inputs; do not edit the hidden entities inside. Wire it with connect: to input A, B and so on, and from OnAllTrue (became true) and OnAllFalse (became false). For a whole condition at once use set_logic.', input: obj({
+    action: s('set_start: whether an input is on when the map starts.', { enum: ['create', 'add_input', 'remove_input', 'set_kind', 'set_start'] }), kind: s('create, set_kind.', { enum: ['AND', 'OR', 'NOT', 'NAND', 'NOR', 'XOR', 'XNOR'] }),
+    at: vec('create: where, inside the map.'), name: s('create.'), inputs: n('create: how many. Default 2, or 1 for NOT.', { minimum: 1, maximum: 16 }), target: ref(''), input: s('remove_input, set_start: its letter.'), on: b('') }, ['action']) },
+  { name: 'connections', title: 'Search connections', reads: true, description: 'Lists connections that match all filters. number is the position on its entity, which connect takes to change or remove just that one.', input: obj({
+    text: s('Words that must all be in names, classes, output, target, input or parameter.'), from: ref(''), to: ref(''), output: s('May have *.'), input: s('May have *.'), broken: b('Target does not exist.'), delayed: b(''),
+    limit: n('Default 60.', { minimum: 1, maximum: 300 }), offset: n('', { minimum: 0 }) }) },
+  { name: 'visgroup', title: 'Visgroups', description: 'Named sets of objects shown or hidden together, saved with the map. Hidden ones are left out when compiling. An object can be in several.', input: obj({
+    action: s('delete keeps the objects.', { enum: ['list', 'create', 'rename', 'color', 'add', 'remove', 'show', 'hide', 'delete'] }), name: s('Its name, or its id from list.'), target: ref('create, add, remove.'), new_name: s('rename.'), color: s('create, color: "r g b", 0 to 255.'), inside: s('create: the visgroup to put it in.') }, ['action']) },
+  { name: 'group', title: 'Group', description: 'Joins objects into a group that a click picks up together, or takes groups apart. Whole groups stay together inside the new one.', input: obj({ target: ref(''), ungroup: b('Take off their outermost group instead; groups inside it stay.') }, ['target']) },
+  { name: 'visibility', title: 'Hide, show and lock', description: 'Hides, shows and locks objects in the user\'s window. Not saved, and not taken back by undo: show again what you hid. Locked objects cannot be clicked, and tools refuse to change them.', input: obj({
+    action: s('only: hides everything else. show_all: also what the map file hides. unlock: everything if no target.', { enum: ['hide', 'only', 'show', 'show_all', 'lock', 'unlock'] }), target: ref('') }, ['action']) },
+  { name: 'prefab', title: 'Prefabs', description: 'Pieces saved in Mallet for any map, and Portal 2\'s own doors, droppers, lights and more. place: with names that do not clash. save: from objects in this map; replacing one asks the user.', input: obj({
+    action: s('', { enum: ['list', 'place', 'save'] }), name: s('With list: only names that contain this.'), pictures: b('list: also pictures of the first 8.'), at: vec('place: where its middle goes.'), on_floor: b('place: at is the floor under it, and its lowest point rests there.'), yaw: n('place: degrees, counterclockwise from above.'), target: ref('save.'), replace: b('save: replace the one with this name.') }, ['action']) },
+  { name: 'graph', title: 'Connection graph', reads: true, description: 'Connected entities as clusters, with every wire and the user\'s frames around them. Gates count as one. For a chain in order use trace.', input: obj({
+    target: ref('Only what is connected to these.'), steps: n('With target: how many steps away. Default 2.', { minimum: 1, maximum: 20 }), limit: n('Most wires. Default 150.', { minimum: 1, maximum: 500 }), offset: n('Skip this many clusters.', { minimum: 0 }) }) },
+];

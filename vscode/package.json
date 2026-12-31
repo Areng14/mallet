@@ -1,0 +1,26 @@
+{
+  "name": "mallet-vscript",
+  "displayName": "Mallet VScript",
+  "description": "Checks Portal 2 scripts against the map they run in, and suggests entity names, inputs and functions.",
+  "version": "0.1.0",
+  "publisher": "mallet",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": { "vscode": "^1.80.0" },
+  "categories": ["Programming Languages"],
+  "main": "./extension.js",
+  "activationEvents": ["onLanguage:squirrel"],
+  "capabilities": { "untrustedWorkspaces": { "supported": "limited", "description": "The language server starts only in trusted folders." }, "virtualWorkspaces": false },
+  "contributes": {
+    "languages": [{ "id": "squirrel", "aliases": ["Squirrel", "VScript"], "extensions": [".nut"], "configuration": "./language-configuration.json" }],
+    "grammars": [{ "language": "squirrel", "scopeName": "source.squirrel", "path": "./syntaxes/squirrel.tmLanguage.json" }],
+    "commands": [{ "command": "mallet.restart", "title": "Mallet: Restart the Script Server" }],
+    "configuration": {
+      "title": "Mallet",
+      "properties": {
+        "mallet.server": { "type": "string", "default": "", "scope": "machine", "markdownDescription": "The full path of `lsp.cjs`, which is in Mallet's `dist` folder." },
+        "mallet.node": { "type": "string", "default": "", "scope": "machine", "markdownDescription": "The program that runs the server, such as the full path of `node.exe`. Leave it empty to use the one built into the editor." }
+      }
+    }
+  }
+}

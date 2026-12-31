@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Before and better lighting</title>
+<meta name="claude:search" content="A before and after slider for baked lighting, with screenshots from Portal 2 itself in two of its maps and two test rooms. Drag the line across eight large pictures to compare Full lighting with Ultra lighting, and switch to light only to see shadows without textures. Dark page with one big picture, buttons for each place, and bars for how long the lighting took.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&display=swap">
+<style>
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#14191c;color:#eef3f5;color-scheme:dark;font:16px/1.5 Barlow,"Segoe UI",sans-serif;overflow-x:clip}
+main{max-width:1240px;margin:auto;padding:24px 16px 48px}
+h1{font-size:clamp(28px,4vw,40px);line-height:1.05;font-weight:600;margin:0 0 16px}
+h2{font-size:22px;line-height:1.2;font-weight:600;margin:0 0 16px}
+#pic{position:relative;aspect-ratio:16/9;background:#000;overflow:hidden;border-radius:6px;touch-action:pan-y;--x:50%}
+#pic img{position:absolute;inset:0;width:100%;height:100%;display:block;user-select:none}
+#better{clip-path:inset(0 0 0 var(--x))}
+#pic::after{content:"";position:absolute;top:0;bottom:0;left:var(--x);width:2px;margin-left:-1px;background:#fff;box-shadow:0 0 6px #000a;pointer-events:none}
+#knob{position:absolute;left:var(--x);top:50%;width:44px;height:44px;margin:-22px;border-radius:50%;background:#fff;color:#14191c;display:grid;place-items:center;pointer-events:none;z-index:2}
+#split{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:ew-resize;z-index:3;touch-action:pan-y}
+#split:focus-visible~#knob{outline:3px solid #6cc5f0;outline-offset:3px}
+#pic b{position:absolute;bottom:12px;padding:4px 10px;border-radius:4px;background:#14191ccc;font-weight:600;pointer-events:none;z-index:2}
+#pic b:first-of-type{left:12px}#pic b:last-of-type{right:12px}
+#bar{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 0}
+button{height:44px;padding:0 16px;border:1px solid #435058;border-radius:6px;background:none;color:inherit;font:500 16px Barlow,"Segoe UI",sans-serif;cursor:pointer}
+button:hover{background:#222a2e}button[aria-pressed=true]{background:#6cc5f0;border-color:#6cc5f0;color:#0d1417}
+button:focus-visible,input:focus-visible{outline:3px solid #6cc5f0;outline-offset:2px}
+label{display:flex;align-items:center;gap:8px;height:44px;margin-left:auto;cursor:pointer}
+label input{width:20px;height:20px;accent-color:#6cc5f0;margin:0}
+#note{margin:12px 0 0;min-height:3em;max-width:70ch}
+section{margin-top:40px}
+#time{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:32px}
+h3{font-size:16px;font-weight:500;margin:0 0 8px;color:#b7c4ca}
+.row{display:grid;grid-template-columns:112px minmax(0,1fr) 56px;gap:12px;align-items:center;height:32px}
+.row i{display:block;height:14px;border-radius:2px;background:#5b6a72}.row.on i{background:#6cc5f0}
+.row span:last-child{text-align:right;font-variant-numeric:tabular-nums}
+@media(max-width:600px){label{margin-left:0;width:100%}#note{min-height:4.5em}}
+</style></head><body><main>
+<h1>Before and better lighting in Portal 2</h1>
+<div id="pic">
+  <img id="before" src="pics/walkway-before.jpg" alt=""><img id="better" src="pics/walkway-better.jpg" alt="">
+  <input id="split" type="range" min="0" max="100" step="0.1" value="50" aria-label="How much of the picture shows before">
+  <b>Before (Full)</b><b>Better (Ultra)</b>
+  <div id="knob" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6-6 6 6 6M15 6l6 6-6 6"/></svg></div>
+</div>
+<div id="bar"><label for="plain"><input id="plain" type="checkbox">Light only</label></div>
+<p id="note" aria-live="polite"></p>
+<section><h2>Time to light the map</h2><div id="time"></div></section>
+</main>
+<script>
+{
+  const $ = (i) => document.getElementById(i);
+  // `note` says what to look for in each place.
+  const places = [
+    { id: 'walkway', name: 'Walkway', note: 'The blurry stripes on the floor and the goo are now clear bands of light. The shadow on the wall has its real outline.' },
+    { id: 'panes', name: 'Coloured glass', note: 'A small test room. Light through the panes now takes their colour: red, green, blue, warm and cool. Before, three panes let white light through and two let none.' },
+    { id: 'ledge', name: 'Ledge', note: 'The shadow edge across the floor is sharper. The change is small here.' },
+    { id: 'spotlight', name: 'Spotlight', note: 'The shadow on the wall at the right is narrower and cleaner. It is easiest to see with Light only.' },
+    { id: 'window', name: 'White wall', note: 'The two shadows across the white wall used to run together. The shadow on the right has a straight edge and a pointed corner.' },
+    { id: 'gate', name: 'Gate', note: 'The shadow on the far wall now shows the steps of what casts it.' },
+    { id: 'chamber', name: 'Chamber', note: 'This room looks almost the same.' },
+    { id: 'grates', name: 'Grate and glass', note: 'A small test room. The grate on the left now darkens the floor and casts its bars on it, and the glass on the right dims the light a little.' },
+  ];
+  const times = [
+    { map: 'Column blocker', rows: [['Valve', 92], ['Before (Full)', 9], ['Better (Ultra)', 183]] },
+    { map: 'Trust fling', rows: [['Valve', 290], ['Before (Full)', 12], ['Better (Ultra)', 248]] },
+  ];
+  const most = Math.max(...times.flatMap((t) => t.rows.map((r) => r[1])));
+  let at = places[0];
+  const file = (p, side) => `pics/${p.id}-${side}${$('plain').checked ? '-light' : ''}.jpg`;
+  const show = () => {
+    for (const s of ['before', 'better']) { $(s).src = file(at, s); $(s).alt = `${at.name}, ${s}`; }
+    $('note').textContent = at.note;
+    for (const b of document.querySelectorAll('#bar button')) b.setAttribute('aria-pressed', b.dataset.id === at.id);
+  };
+  for (const p of places) {
+    const b = document.createElement('button'); b.type = 'button'; b.id = 'place-' + p.id; b.dataset.id = p.id; b.textContent = p.name;
+    b.addEventListener('click', () => { at = p; show(); });
+    $('bar').insertBefore(b, $('bar').lastElementChild);
+  }
+  $('plain').addEventListener('change', show);
+  const slide = () => $('pic').style.setProperty('--x', $('split').value + '%');
+  $('split').addEventListener('input', slide);
+  // The line follows the pointer exactly, also from the first touch.
+  const follow = (e) => { const r = $('pic').getBoundingClientRect(); $('split').value = Math.max(0, Math.min(100, (e.clientX - r.left) / r.width * 100)); slide(); };
+  $('split').addEventListener('pointerdown', (e) => { e.preventDefault(); $('split').focus({ preventScroll: true }); $('split').setPointerCapture(e.pointerId); follow(e); });
+  $('split').addEventListener('pointermove', (e) => { if ($('split').hasPointerCapture(e.pointerId)) follow(e); });
+  $('time').innerHTML = times.map((t) => `<div><h3>${t.map}</h3>${t.rows.map(([n, s]) => `<div class="row${n.startsWith('Better') ? ' on' : ''}"><span>${n}</span><i style="width:${s / most * 100}%"></i><span>${s} s</span></div>`).join('')}</div>`).join('');
+  show(); slide();
+}
+</script></body></html>
