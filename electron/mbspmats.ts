@@ -32,6 +32,8 @@ const SECOND = /^\$(basetexture2|bumpmap2|bumpframe2|basetexture2noenvmap|blendm
 const firstOnly = (l: KV[]) => { const bare = l.some((k) => /^\$basetexturenoenvmap$/i.test(k.key) && Number(k.value)); return writeKV([{ key: 'LightmappedGeneric', kids: l.filter((k) => !SECOND.test(k.key) && !(bare && /^\$envmap$/i.test(k.key))) }]).join('\n') + '\n'; };
 const three = (s: string | undefined) => { const n = (s?.match(/-?(?:\d+\.?\d*|\.\d+)/g) ?? []).map(Number).map((x) => s!.includes('{') ? x / 255 : x); return n.length >= 3 ? n.slice(0, 3) : null; };
 /** Density and wall thickness of every kind of surface. */
+/** A material with its patches filled in. */
+export async function materialOf(name: string, read: Read): Promise<{ shader: string; kids: KV[] } | null> { const m = await values(name, read); return m && { shader: m.shader, kids: m.whole }; }
 async function surfaces(read: Read) {
   const out = new Map<string, { density: number; thickness: number }>(), list = await read('scripts/surfaceproperties_manifest.txt'), files = list ? [...Buffer.from(list).toString('latin1').matchAll(/"file"\s+"([^"]+)"/gi)].map((m) => m[1]) : [];
   for (const f of files.length ? files : ['scripts/surfaceproperties.txt']) {

@@ -41,6 +41,9 @@ const ALSO: Record<string, string> = { ambientocclusion: 'ao', reflectivityscale
 const SETTLED: Record<string, number> = { fast: 0, final: 0, both: 0, ldr: 0, hdr: 0, staticproplighting: 0, staticproppolys: 0, threads: 1, low: 0, v: 0, verbose: 0, novconfig: 0, stoponexit: 0, fullminidumps: 0, game: 1, vproject: 1 };
 const PLUS = new Set(['cpu', 'gpusoftwarert', 'nolightcull']);
 
+/** What the lighting step is told besides what was typed. Fast looks like vrad, but light goes through grates and glass as in Mallet's look, which costs next to nothing. */
+export const argsFor = (light: string, typed: string[]): string[] => (light === 'fast' ? [...typed, '-textureshadows'] : typed);
+
 /** AO as vrad++ has it when nothing else is said. */
 export const SHADE: Shade = { radius: 32, scale: 0.5 };
 /** What the shading alone is shown on, out of 255. */

@@ -10,7 +10,7 @@ import { dot, len, type Vec3 } from '../../src/core/math';
 import { aimBeams, chain, packBeams, pictureName, pictureOf, renameLights, sidesOf, through } from '../../src/light/beam';
 import { Bvh } from '../../src/light/bvh';
 import { EMIT, readLights, readRad, shadowless, throughTexture } from '../../src/light/lights';
-import { readArgs, SHADE } from '../../src/light/options';
+import { argsFor, readArgs, SHADE } from '../../src/light/options';
 import { closed, faint } from '../../src/light/ref';
 import { casters, KIND, type LightScene, readScene } from '../../src/light/scene';
 import { BULB, soften } from '../../src/light/soft';
@@ -100,4 +100,8 @@ test('models that a .rad file names hold light back by their texture, and others
   const b = withGame({ ...readBSP(readFileSync(path.join(import.meta.dirname, 'maps', 'p2_shadow.bsp'))), version: 20 }, [{ id: 'sprp', flags: 0, version: 4, data: d }]), m = maskOf(Uint8Array.of(0, 0, 0, 255, 0, 0, 0, 0), 2, 1, { cut: true })!, name = staticProps(b)[0].model, shape = { meshes: [{ pos: Float32Array.of(0, 0, 0, 9, 0, 0, 0, 9, 0), index: Uint32Array.of(0, 1, 2), uv: Float32Array.of(0, 0, 1, 0, 0, 1), veil: ['leaf'] }] };
   const read = (rad: string) => readScene(b, { model: () => shape, leaf: () => m, rad: readRad([rad]) }), one = read(''), two = read(`forcetextureshadow ${name}`);
   expect(one.veils.count).toBe(0); expect(two.veils.count).toBeGreaterThan(0); expect(two.occluders.count + two.veils.count).toBe(one.occluders.count);
+});
+test('Fast lets light through grates too, and Full with Valve\'s look stays like vrad', () => {
+  expect(readArgs(argsFor('fast', ['-bounce', '2']))).toMatchObject({ set: { veils: true, bounces: 2 }, notes: [] }); expect(readArgs(argsFor('fast', ['-textureshadows'])).notes).toEqual([]);
+  for (const q of ['full', 'best']) expect(readArgs(argsFor(q, [])).set.veils).toBeUndefined();
 });

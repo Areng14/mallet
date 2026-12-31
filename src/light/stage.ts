@@ -14,10 +14,11 @@ export const SHINE = 2.4, SPILL = 300, FILL = 0.55, HUE = 1.6;
 const OFF = 24, REACH = 640, MOST = 96, STRONG = 130;
 const luma = (c: Vec3) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
 
-/** The same brightness with more colour. Pale lights stay as they are: the white lamps of most test chambers lean to blue-green, and more of that shows on every white wall. Warm ones may be paler, since they look like bulbs. */
+/** The same brightness with more colour. Pale lights stay as they are: the white lamps of most test chambers lean to blue-green, and more of that shows on every white wall. Warm ones may be paler, since they look like bulbs. Lamps that are strong in colour already get less more, or orange turns to paint. */
 export function richerColor(c: Vec3): Vec3 {
   const m = luma(c); if (m <= 0) return c;
-  const top = Math.max(...c), t = Math.max(0, Math.min(1, ((top - Math.min(...c)) / top - (c[0] >= c[2] ? 0.15 : 0.5)) / 0.3)), k = 1 + (HUE - 1) * t * t * (3 - 2 * t); if (k === 1) return c;
+  const ease = (x: number) => { const t = Math.max(0, Math.min(1, x)); return t * t * (3 - 2 * t); }, top = Math.max(...c), s = (top - Math.min(...c)) / top;
+  const k = 1 + (HUE - 1) * ease((s - (c[0] >= c[2] ? 0.15 : 0.5)) / 0.3) * (1 - 0.6 * ease((s - 0.6) / 0.4)); if (k === 1) return c;
   const v = c.map((x) => Math.max(0, m + (x - m) * k)) as Vec3;
   return mul(v, m / luma(v));
 }

@@ -17,6 +17,7 @@ import { KIND, type LightScene, type Occluders, otherRange, readScene, type Scen
 import { BURIED, DIRECT, DIRECTBEAM, DIRECTVEIL, DIRECTVEILBEAM, GATHER, GATHERALL, GATHERTHIN, GATHERVEIL, GROUP, LAMPS, ROUND, LEAP, SHADE, SPREAD, TALLY } from './shaders';
 import { long } from './quick';
 import { propGlow, type PropGlow, propPlaces, soften } from './soft';
+import { airLamps, openSides } from './movers';
 import { stage } from './stage';
 import { buildWide } from './wide';
 
@@ -66,7 +67,7 @@ export async function light(file: Uint8Array, input: LightInput = {}, o: LightOp
       done = { key, x };
       const t1 = performance.now(); let lit = x.faces;
       if (o.quality === 'best' || richer(o) && o.quality !== 'fast') { const c = coarsen(b, r, lit, s.frames); b = c.bsp; report.steps.push({ name: `kept ${c.kept} of ${lit.length} fine`, ms: 0 }); lit = c.light; }
-      b = writeRest(writeLight(b, r, lit), r, x.rest, x.lights); files.push(...x.rest.files); report.steps.push({ name: 'packing', ms: Math.round(performance.now() - t1) });
+      b = writeRest(writeLight(b, r, lit), r, x.rest, x.lights); files.push(...x.rest.files); if (richer(o)) b = openSides(airLamps(b, r, s.lights.filter((l) => l.keep === false && l.entity < 0)), r).bsp; report.steps.push({ name: 'packing', ms: Math.round(performance.now() - t1) });
       if (i === 0) halo = s;
       if (i === ranges.length - 1) { report.missing = missingFrom(b, x.rest.noData, !!x.rest.plants); b = writeOnce(b, s, rad, files, ranges, at); }
     }

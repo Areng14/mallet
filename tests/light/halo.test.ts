@@ -58,5 +58,6 @@ test('the look brings its own colours in the map, unless the map has some', () =
 test('the colours keep black, white and strong signs, and never turn dark into bright', () => {
   expect(graded([0, 0, 0])).toEqual([0, 0, 0]); for (const v of graded([1, 1, 1])) expect(v).toBeCloseTo(1, 2);
   let last = -1; for (let i = 0; i <= 64; i++) { const c = graded([i / 64, i / 64, i / 64]), m = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; expect(m).toBeGreaterThanOrEqual(last - 1e-6); last = m; }
+  for (const v of [0.01, 0.03]) expect(graded([v, v, v])[1]).toBeGreaterThan(v * 0.7);
   const orange = graded([1, 0.5, 0]), blue = graded([0, 0.4, 1]); expect(orange[0]).toBeGreaterThan(0.95); expect(orange[2]).toBeLessThan(0.05); expect(blue[2]).toBeGreaterThan(0.9); expect(blue[0]).toBeLessThan(0.05);
 });

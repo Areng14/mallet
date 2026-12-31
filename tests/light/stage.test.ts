@@ -28,3 +28,4 @@ test('lights that blink, are far away or do not shine straight keep their streng
 });
 test('more colour is not more light', () => { const c = richerColor([1, 0.4, 0.1]); expect(luma(c)).toBeCloseTo(luma([1, 0.4, 0.1]), 6); expect(c[0] / Math.max(c[2], 1e-9)).toBeGreaterThan(10); expect(richerColor([3, 3, 3]).every((v) => Math.abs(v - 3) < 1e-9)).toBe(true); expect(richerColor([0, 0, 0])).toEqual([0, 0, 0]); });
 test('pale cool lights stay as white as they were made', () => { const c: Vec3 = [0.45, 0.67, 0.76]; expect(richerColor(c)).toEqual(c); const warm = richerColor([0.99, 0.69, 0.25]); expect(warm[2]).toBeLessThan(0.2); const blue = richerColor([0.1, 0.4, 1]); expect(blue[0]).toBeLessThan(0.05); });
+test('strong colours get less more', () => { const r = (c: Vec3) => { const d = richerColor(c); return d[0] / d[1] / (c[0] / c[1]); }; expect(r([1, 0.6, 0.4])).toBeGreaterThan(r([1, 0.6, 0.02])); expect(r([1, 0.6, 0.02])).toBeGreaterThan(1); });

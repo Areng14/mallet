@@ -9,7 +9,7 @@ import { Bvh, type BvhParts } from './bvh';
 import { type Decal, decalAt, decals } from './decals';
 import { dispSurfaces } from './disp';
 import { faceFrames, luxelAt, shiftFrame, SURF } from './luxels';
-import { readLight } from './lightmap';
+import { type Range, readLight } from './lightmap';
 import { propMatrix, type Shape } from './scene';
 
 /** What a surface looks like in a reflection. Colours are linear, `glow` holds the light it gives off by itself. */
@@ -152,8 +152,8 @@ function fogAt(b: Bsp): Fog | null {
   return fogs.find((f) => f.name === first) ?? fogs.find((f) => f.main) ?? fogs[0] ?? null;
 }
 /** The light in the air at a place, from six sides. */
-function airLight(b: Bsp): (p: Vec3) => Vec3[] | null {
-  const N = nodes(b), P = planes(b), hdr = b.lumps[LUMP.LEAF_AMBIENT_INDEX_HDR].data.length > 0, I = ambientIndex(b, hdr ? LUMP.LEAF_AMBIENT_INDEX_HDR : LUMP.LEAF_AMBIENT_INDEX), S = ambientSamples(b, hdr ? LUMP.LEAF_AMBIENT_LIGHTING_HDR : LUMP.LEAF_AMBIENT_LIGHTING), L = leafs(b);
+export function airLight(b: Bsp, range?: Range): (p: Vec3) => Vec3[] | null {
+  const N = nodes(b), P = planes(b), hdr = range ? range === 'hdr' : b.lumps[LUMP.LEAF_AMBIENT_INDEX_HDR].data.length > 0, I = ambientIndex(b, hdr ? LUMP.LEAF_AMBIENT_INDEX_HDR : LUMP.LEAF_AMBIENT_INDEX), S = ambientSamples(b, hdr ? LUMP.LEAF_AMBIENT_LIGHTING_HDR : LUMP.LEAF_AMBIENT_LIGHTING), L = leafs(b);
   return (p) => {
     if (!N.length) return null;
     let n = 0; while (n >= 0) { const q = P[N[n].planenum]; n = N[n].children[dot(p, q.normal) >= q.dist ? 0 : 1]; }

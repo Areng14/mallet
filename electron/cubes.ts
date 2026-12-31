@@ -1,5 +1,6 @@
 import { promises as fs } from 'node:fs';
 import { availableParallelism } from 'node:os';
+import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import type { Game } from '../src/api';
 import { readBSP, readPak, texNames, withPak } from '../src/core/bsp';
@@ -7,7 +8,10 @@ import { readVMT, texPath } from '../src/core/vmt';
 import { isBlock, readVTF, toRGBA, unblock } from '../src/core/vtf';
 import { type CubeScene, cubeScene, cubeSpots, drawCube, fillFile, type Look, type SceneParts, type Shown, type Spot, standing } from '../src/light/cubes';
 import type { Vec3 } from '../src/core/math';
+import { gleam, withGloss } from '../src/light/gloss';
+import { writeKV } from '../src/core/kv';
 import { Content } from './content';
+import { materialOf } from './mbspmats';
 import { propModels, saveBSP } from './light';
 
 const LIN = Float32Array.from({ length: 256 }, (_, i) => (i / 255) ** 2.2);
@@ -35,7 +39,7 @@ function shared(s: SceneParts): SceneParts {
 /** Threads that draw, this one with them, and for how many cubemaps each is worth starting. */
 const HANDS = 6, EACH = 4;
 /** Draws what every cubemap of a lit map sees and puts it in the map. Answers with how many were filled. */
-export async function fillCubes(map: string, g: Game, out = map, /** Pixels across, where the map asks for fewer. */ least = 0, /** The file whose threads can help, see `Help`. */ entry?: string): Promise<number> {
+export async function fillCubes(map: string, g: Game, out = map, /** Pixels across, where the map asks for fewer. */ least = 0, /** The file whose threads can help, see `Help`. */ entry?: string, /** Lets smooth surfaces reflect the room, as in Mallet's look. */ gloss = false): Promise<number> {
   const bsp = readBSP(await fs.readFile(map)), spots = [...new Map(cubeSpots(bsp).map((p) => [p.file, p])).values()];
   if (!spots.length || !bsp.lumps[53].data.length) return 0;
   const c = await Content.open(g);
@@ -72,7 +76,7 @@ export async function fillCubes(map: string, g: Game, out = map, /** Pixels acro
       } catch { return null; }
     };
     const overs = new Map<string, Look | null>(), looks = new Map<string, Look | null>(), names = [...new Set(texNames(bsp).map((n) => n.toLowerCase()))].filter((n) => !/^tools\//.test(n));
-    await Promise.all(names.map(async (n) => { looks.set(n, await lookOf(n)); overs.set(n, await overOf(n)); }));
+    await Promise.all(names.map(async (n) => { const l = await lookOf(n); if (gloss && l?.glow && !l.water) l.glow = gleam(l.glow); looks.set(n, l); overs.set(n, await overOf(n)); }));
     const models = await propModels(bsp, c, standing(bsp).map((p) => p.model)), shown = new Map<string, Shown>(), lamps = new Map<string, Promise<Vec3 | null>>();
     // Props are drawn in one colour a part. Lamps among them have to shine.
     const lamp = (n: string) => { let r = lamps.get(n); if (!r) lamps.set(n, r = (async () => { if (!await read(`materials/${n}.vmt`)) return null; const l = await lookOf(n), o: Vec3 = [0, 0, 0]; if (l?.glow) l.glow.forEach((v, i) => { o[i % 3] += v * 3 / l.glow!.length; }); return o; })()); return r; };
@@ -88,7 +92,13 @@ export async function fillCubes(map: string, g: Game, out = map, /** Pixels acro
     // A thread that failed took its cubemaps with it.
     if (done.length < files.filter(Boolean).length) { const have = new Set(done.map((d) => d.name)); done.push(...drawSpots(s, { ...help, files: files.map((f, i) => have.has(spots[i].file) ? null : f), next: new Int32Array(1) })); }
     const order = new Map(spots.map((p, i) => [p.file, i])); done = done.sort((a, b) => order.get(a.name)! - order.get(b.name)!);
-    if (done.length) await saveBSP(out, withPak(bsp, done.flatMap((d) => d.plain ? [d, d.plain] : [d])));
+    if (!done.length) return 0;
+    let made = withPak(bsp, done.flatMap((d) => d.plain ? [d, d.plain] : [d]));
+    if (gloss) {
+      const mats = new Map(await Promise.all(names.map(async (n) => [n, await materialOf(n, read).catch(() => null)] as const))), have = new Set(done.map((d) => d.name));
+      made = withGloss(made, path.basename(map).replace(/\.bsp$/i, ''), spots.filter((s) => have.has(s.file)), (n) => mats.get(n) ?? null, (m) => writeKV([{ key: m.shader, kids: m.kids }]).join('\n') + '\n').bsp;
+    }
+    await saveBSP(out, made);
     return done.length;
   } finally { await c.close(); }
 }

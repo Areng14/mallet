@@ -3,7 +3,7 @@ import { get, type KV } from '../core/kv';
 import type { Vec3 } from '../core/math';
 import { type FaceFrame, SURF } from './luxels';
 
-// Grates, fences and glass: surfaces that let some light through, by their texture. Only Ultra looks at them. The other qualities follow vrad, where they let everything through or nothing.
+// Grates, fences and glass: surfaces that let some light through, by their texture. Fast and Mallet's look see them. Full with Valve's look follows vrad, where they let everything through or nothing.
 
 /** What a texture lets through, as red, green, blue and nothing, eight bits each. */
 export interface Mask { w: number; h: number; data: Uint8Array }
