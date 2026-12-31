@@ -211,6 +211,7 @@ async function steps(g: Game, job: CompileJob, send: (e: CompileEvent) => void, 
           const r = await runLight(base + '.bsp', g, await files(), { quality: job.light as 'fast' | 'full' | 'best', look, ranges: job.hdr ? ['ldr', 'hdr'] : ['ldr'], args: more('vrad') }, (_step, part) => { const n = `Lighting, ${Math.floor(part * 100)}%`; if (n !== at) send({ type: 'stage', name: at = n }); }, cancel.signal);
           lit = true;
           if (r.glows || r.shafts) send({ type: 'line', text: `mrad: put a glow on lamps in ${r.glows ?? 0} places and ${r.shafts ?? 0} light shafts under spotlights` });
+          if (r.graded) send({ type: 'line', text: "mrad: put the colours of Mallet's look over the picture" });
           for (const w of [...r.warnings, ...r.missing]) send({ type: 'line', text: 'Warning: ' + w });
           send({ type: 'line', text: `mrad: ${r.faces} faces, ${r.props} props and ${r.lights} lights in ${(r.ms / 1000).toFixed(1)} seconds on ${r.card}` });
         } catch (e) { if (!stopped) send({ type: 'line', text: `Mallet's lighting step could not do this map, so Valve's is running instead. ${(e as Error).message}` }); }

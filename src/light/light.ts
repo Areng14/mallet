@@ -17,6 +17,7 @@ import { KIND, type LightScene, type Occluders, otherRange, readScene, type Scen
 import { BURIED, DIRECT, DIRECTBEAM, DIRECTVEIL, DIRECTVEILBEAM, GATHER, GATHERALL, GATHERTHIN, GATHERVEIL, GROUP, LAMPS, ROUND, LEAP, SHADE, SPREAD, TALLY } from './shaders';
 import { long } from './quick';
 import { propGlow, type PropGlow, propPlaces, soften } from './soft';
+import { stage } from './stage';
 import { buildWide } from './wide';
 
 export interface LightInput { model?: SceneOptions['model']; mask?: SceneOptions['mask']; /** Pictures that lamps throw, by the names in the map. */ picture?: (name: string) => Picture | null; /** Text of the .rad files that apply, in order. */ rad?: string[] }
@@ -24,7 +25,7 @@ export type Look = 'valve' | 'mallet';
 /** Whether light should look better than vrad's instead of the same. */
 export const richer = (o: { quality?: string; look?: Look }) => (o.look ? o.look === 'mallet' : o.quality === 'best');
 export interface LightOptions { /** `full` matches vrad. `best` adds soft shadows, light off props and many more rays. */ quality?: 'fast' | 'full' | 'best'; /** `valve` looks like vrad's light. `mallet` looks better: soft shadows, light through grates and glass, light off props, and truer light on what moves. Without a choice, `best` has the second and the others the first. */ look?: Look; /** The most times light may bounce between surfaces: 100 by default, and it stops sooner once little is left. */ bounces?: number; /** Portal 2 maps hold two sets of light and get both by default. Community Edition only has HDR. */ ranges?: Range[]; /** Bakes light into the vertices of static props, as vrad's -StaticPropLighting does. On by default. */ props?: boolean; /** Keeps the black vrad leaves where luxels lie inside walls or off the face, for comparing like with like. */ asVrad?: boolean; /** Options typed for this step. */ extras?: Extras; signal?: AbortSignal }
-export interface LightReport { card: string; ms: number; gpuMs: number; faces: number; luxels: number; lights: number; triangles: number; rays: number; bounces: number; buried: number; /** Static props with baked light, their vertices, and places in the air. */ props: number; vertices: number; ambient: number; warnings: string[]; /** What vrad would have lit and this did not. */ missing: string[]; /** Glows and light shafts put on lamps. */ glows?: number; shafts?: number; steps: { name: string; ms: number }[] }
+export interface LightReport { card: string; ms: number; gpuMs: number; faces: number; luxels: number; lights: number; triangles: number; rays: number; bounces: number; buried: number; /** Static props with baked light, their vertices, and places in the air. */ props: number; vertices: number; ambient: number; warnings: string[]; /** What vrad would have lit and this did not. */ missing: string[]; /** Glows and light shafts put on lamps. */ glows?: number; shafts?: number; /** Whether the look's own colours were put over the picture. */ graded?: boolean; steps: { name: string; ms: number }[] }
 export type Progress = (step: string, part: number) => void;
 export { Stopped };
 
@@ -53,6 +54,7 @@ export async function light(file: Uint8Array, input: LightInput = {}, o: LightOp
       onProgress('Reading the map', i / ranges.length);
       const t0 = performance.now(), so: SceneOptions = { hdr: r === 'hdr', model: input.model, rad, fine: richer(o) ? 64 : undefined, mask: richer(o) || X.veils ? input.mask : undefined, leaf: input.mask }, s: LightScene = ready ? otherRange(raw, ready.s, so) : readScene(raw, so), odd = aimBeams(s.lights, input.picture ?? (() => null));
       for (const w of odd) if (!report.warnings.includes(w)) report.warnings.push(w);
+      if (richer(o)) stage(raw, s, at);
       if (!ready) reflect(s, X, richer(o)); else report.warnings.push(...s.warnings.filter((w) => !report.warnings.includes(w)));
       if (X.sun !== undefined) for (const l of s.lights) if (l.type === EMIT.sun) l.spread = Math.sin(X.sun * Math.PI / 180);
       report.steps.push({ name: 'reading', ms: Math.round(performance.now() - t0) });
@@ -69,7 +71,7 @@ export async function light(file: Uint8Array, input: LightInput = {}, o: LightOp
       if (i === ranges.length - 1) { report.missing = missingFrom(b, x.rest.noData, !!x.rest.plants); b = writeOnce(b, s, rad, files, ranges, at); }
     }
     report.card = gpu.name; report.gpuMs = Math.round(gpu.busy); report.ms = Math.round(performance.now() - t);
-    b = renameLights(b); if (halo && richer(o)) { const h = withHalos(b, halo); b = h.bsp; report.glows = h.glows; report.shafts = h.shafts; }
+    b = renameLights(b); if (halo && richer(o)) { const h = withHalos(b, halo); b = h.bsp; report.glows = h.glows; report.shafts = h.shafts; report.graded = h.graded; }
     return { bsp: writeBSP(b), report };
   } finally { gpu.close(); }
 }

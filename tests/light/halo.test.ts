@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test } from 'vitest';
-import { type Bsp, entities, LUMP, readBSP, readGame, withGame, withLumps, writeBSP } from '../../src/core/bsp';
+import { type Bsp, entities, LUMP, readBSP, readGame, readPak, withGame, withLumps, writeBSP } from '../../src/core/bsp';
 import { get } from '../../src/core/kv';
 import type { Vec3 } from '../../src/core/math';
+import { graded } from '../../src/light/grade';
 import { glows, shafts, withHalos } from '../../src/light/halo';
 import { missingFrom, plantsOf } from '../../src/light/rest';
 import { readScene } from '../../src/light/scene';
@@ -36,8 +37,8 @@ test('spotlights in a lamp get a shaft, unless something may switch them', () =>
   expect(shafts(named, scene(named))).toEqual([]);
 });
 test('the map keeps its own things and stays under what a game can hold', () => {
-  const s = scene(), r = withHalos(b, s), E = entities(readBSP(writeBSP(r.bsp))), had = entities(b).length; expect(E.length).toBe(had + r.glows + r.shafts); expect(E.slice(0, had)).toEqual(entities(b)); expect(get(E[had], 'classname')).toBe('env_lightglow');
-  const full = text(b, '{\n"classname" "info_target"\n}\n'.repeat(1400)); expect(withHalos(full, s)).toEqual({ bsp: full, glows: 0, shafts: 0 });
+  const s = scene(), r = withHalos(b, s), E = entities(readBSP(writeBSP(r.bsp))), had = entities(b).length; expect(E.length).toBe(had + r.glows + r.shafts + 1); expect(E.slice(0, had)).toEqual(entities(b)); expect(get(E[had], 'classname')).toBe('env_lightglow');
+  const full = text(b, '{\n"classname" "info_target"\n}\n'.repeat(1400)); expect(withHalos(full, s)).toEqual({ bsp: full, glows: 0, shafts: 0, graded: false });
 });
 test('small plants are measured at the middle of their picture', () => {
   // One kind of picture from 20 above to 4 below the ground, and three plants in two leaves.
@@ -47,4 +48,15 @@ test('small plants are measured at the middle of their picture', () => {
   expect([...p.at]).toEqual([0, 0, 18, 8, 0, 26, 16, 0, 14]); expect(p.groups.map((g) => [...g])).toEqual([[0, 2], [1]]);
   expect(plantsOf(b)).toBeNull(); expect(plantsOf(add(d, 3))).toBeNull(); expect(plantsOf(add(d.subarray(0, 180)))).toBeNull();
   expect(missingFrom(add(d), [], true).length).toBeLessThan(missingFrom(add(d), []).length);
+});
+test('the look brings its own colours in the map, unless the map has some', () => {
+  const s = scene(), r = withHalos(b, s), out = readBSP(writeBSP(r.bsp)), e = entities(out).filter((x) => get(x, 'classname') === 'color_correction'), file = readPak(out).find((f) => f.name === get(e[0], 'filename'));
+  expect(r.graded).toBe(true); expect(e.length).toBe(1); expect(file?.data.length).toBe(32 ** 3 * 3);
+  const again = withHalos(r.bsp, s); expect(again.graded).toBe(false); expect(readPak(again.bsp).filter((f) => f.name === file!.name).length).toBe(1);
+  const own = text(b, '{\n"classname" "color_correction"\n"filename" "materials/correction/mine.raw"\n}\n'), kept = withHalos(own, s); expect(kept.graded).toBe(false); expect(readPak(kept.bsp).some((f) => f.name === file!.name)).toBe(false);
+});
+test('the colours keep black, white and strong signs, and never turn dark into bright', () => {
+  expect(graded([0, 0, 0])).toEqual([0, 0, 0]); for (const v of graded([1, 1, 1])) expect(v).toBeCloseTo(1, 2);
+  let last = -1; for (let i = 0; i <= 64; i++) { const c = graded([i / 64, i / 64, i / 64]), m = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; expect(m).toBeGreaterThanOrEqual(last - 1e-6); last = m; }
+  const orange = graded([1, 0.5, 0]), blue = graded([0, 0.4, 1]); expect(orange[0]).toBeGreaterThan(0.95); expect(orange[2]).toBeLessThan(0.05); expect(blue[2]).toBeGreaterThan(0.9); expect(blue[0]).toBeLessThan(0.05);
 });

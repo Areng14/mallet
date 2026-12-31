@@ -1,17 +1,18 @@
-import { type Bsp, entities, LUMP, staticProps, withLumps } from '../core/bsp';
+import { type Bsp, entities, LUMP, readPak, staticProps, withLumps, withPak } from '../core/bsp';
 import { get } from '../core/kv';
 import { len, sub, type Vec3 } from '../core/math';
+import { GRADE, gradeFile, gradeKeys } from './grade';
 import { EMIT } from './lights';
 import type { LightScene } from './scene';
 
-// Mallet's look puts a soft glow on lamps that can be seen, and a faint shaft under spotlights that hang in a lamp. Both are things the game draws itself, as Valve's own maps have them, so they go into the finished map and never into the user's file.
+// Mallet's look puts a soft glow on lamps that can be seen, a faint shaft under spotlights that hang in a lamp, and colours of its own over the picture. All are things the game draws itself, as Valve's own maps have them, so they go into the finished map and never into the user's file.
 
 /** Each is one of the 2,048 things the game can keep track of, and a shaft is three. */
 const BRIGHT = 0.13, GLOWS = 48, SHAFTS = 8, ROOM = 1400;
 /** How far away a glow is gone, and how near lamps share one. The game draws a glow just as bright from the side, where the lamp itself hardly shows, so rows of lamps seen along a wall would pile up. */
 const GONE = 1200, SHARE = 384;
 /** Lamp models. A light alone in the air has nothing that could glow. */
-const LAMP = /light|lamp|fluor/i;
+export const LAMP = /light|lamp|fluor/i;
 const nums = (s: string | undefined) => (s ?? '').trim().split(/\s+/).map(Number);
 const n1 = (v: number) => String(Math.round(v * 10) / 10);
 /** Strongest colour 255, and a little closer to white than the lamp's light, as a glow is. */
@@ -52,11 +53,12 @@ export function shafts(b: Bsp, s: LightScene, most = SHAFTS): Keys[] {
   const kept: typeof out = []; for (const x of out.sort((p, q) => q.power - p.power)) if (kept.length < most && !kept.some((k) => len(sub(k.at, x.at)) < 96)) kept.push(x);
   return kept.map((k) => k.keys);
 }
-/** The map with both put in. Left alone where it already holds many things. */
-export function withHalos(b: Bsp, s: LightScene): { bsp: Bsp; glows: number; shafts: number } {
-  const room = ROOM - entities(b).length; if (room <= 0) return { bsp: b, glows: 0, shafts: 0 };
-  const T = shafts(b, s, Math.min(SHAFTS, Math.floor(room / 3))), G = glows(s, Math.min(GLOWS, room - T.length * 3)), all = [...G, ...T]; if (!all.length) return { bsp: b, glows: 0, shafts: 0 };
+/** The map with all of it put in. Left alone where it already holds many things. A map with colours of its own keeps those. */
+export function withHalos(b: Bsp, s: LightScene): { bsp: Bsp; glows: number; shafts: number; graded: boolean } {
+  const E = entities(b), room = ROOM - E.length; if (room <= 0) return { bsp: b, glows: 0, shafts: 0, graded: false };
+  const own = E.some((e) => /^color_correction/i.test(get(e, 'classname') ?? '')), T = shafts(b, s, Math.min(SHAFTS, Math.floor(room / 3))), G = glows(s, Math.min(GLOWS, room - T.length * 3)), all = [...G, ...T, ...(own ? [] : [gradeKeys()])]; if (!all.length) return { bsp: b, glows: 0, shafts: 0, graded: false };
   const l = b.lumps[LUMP.ENTITIES]; let end = l.data.length; while (end && l.data[end - 1] === 0) end--;
   const text = new TextEncoder().encode(all.map((k) => `{\n${k.map(([a, v]) => `"${a}" "${v}"`).join('\n')}\n}\n`).join('') + '\0'), gap = end && l.data[end - 1] !== 10 ? 1 : 0, data = new Uint8Array(end + gap + text.length); data.set(l.data.subarray(0, end)); if (gap) data[end] = 10; data.set(text, end + gap);
-  return { bsp: withLumps(b, { [LUMP.ENTITIES]: { data, version: l.version } }), glows: G.length, shafts: T.length };
+  const made = withLumps(b, { [LUMP.ENTITIES]: { data, version: l.version } });
+  return { bsp: own || readPak(b).some((f) => f.name === GRADE) ? made : withPak(made, [{ name: GRADE, data: gradeFile() }]), glows: G.length, shafts: T.length, graded: !own };
 }
