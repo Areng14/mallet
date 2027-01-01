@@ -20,7 +20,8 @@ import { assetsRun } from './assets';
 const low = (m: string) => m.toLowerCase().replace(/\\/g, '/');
 type Get = (uid: number) => Obj | undefined;
 /** Loads what is needed to know how big these pictures are. */
-export async function sizes(c: Claude, names: Iterable<string>, ms = 8000) { const l = [...new Set([...names].map(low))].map((m) => c.ed.lib.material(m)); await Promise.race([Promise.all(l.map((m) => m.ready)), wait(ms)]); }
+export async function sizes(c: Claude, names: Iterable<string>, ms = 20000) { const l = [...new Set([...names].map(low))].map((m) => c.ed.lib.material(m)); await Promise.race([Promise.all(l.map((m) => m.ready)), wait(ms)]); }
+const unread = (c: Claude, name: string) => (c.ed.lib.material(name).state === 'loading' ? `the picture of ${name} is still loading. Try again in a moment.` : `the picture of ${name} could not be read.`);
 const sizeOfMat = (c: Claude, name: string): [number, number] | null => { const m = c.ed.lib.material(name); return m.state === 'ok' ? [m.width, m.height] : null; };
 /** The brushes a target means. */
 function brushesOf(c: Claude, target: unknown, get: Get, what = 'target'): Solid[] {
@@ -102,7 +103,7 @@ async function texture(c: Claude, a: Args) {
   if (need.size) await sizes(c, need, 20000);
   if (a.items.some((x: Args) => x.hotspot)) for (const m of need) spots.set(m, await rectsOf(c, m));
   if (c.d !== d) throw new Say('The user opened another map in the meantime, so nothing was changed.');
-  const px = (s: Side) => { const z = sizeOfMat(c, s.material); if (!z) throw new Say(`the picture of ${s.material} could not be read, so its size is not known.`); return z; };
+  const px = (s: Side) => { const z = sizeOfMat(c, s.material); if (!z) throw new Say(unread(c, s.material)); return z; };
 
   c.edit(a.items.length === 1 ? 'Texture faces' : `Texture faces, ${a.items.length} changes`, (t: Tx) => {
     const get: Get = (u) => t.get(u);
@@ -194,7 +195,7 @@ const sidesAt = (c: Claude) => { const m = new Map<number, Solid>(); for (const 
 function shown(c: Claude, w: Overlay) { const at = sidesAt(c); return w.sides.slice(0, 40).map((id) => { const o = at.get(id), i = o?.sides.findIndex((s) => s.id === id) ?? -1; return o ? { brush: o.id, side: id, faces: facing(geoOf(o).planes[i].n) } : { side: id, missing: true }; }); }
 /** An overlay in the numbers the Overlay panel shows. */
 const looks = (c: Claude, w: Overlay) => ({ material: w.material, size: sizeOf(w).map(fix), angle: angleOf(w), repeats: [w.tu, w.tv].map(([a, b]) => fix(Math.abs(b - a))), ...(w.tu[1] < w.tu[0] ? { flipped_x: true } : {}), ...(w.tv[0] < w.tv[1] ? { flipped_y: true } : {}), order: w.order, faces_out: facing(w.n), corners: cornersOf(w).map(round), shows_on: shown(c, w), ...(w.sides.length > 40 ? { more_faces: w.sides.length - 40 } : {}) });
-const natural = (c: Claude, mat: string, most = 512): P2 => { const m = c.ed.lib.material(mat); if (m.state !== 'ok') throw new Say(`the picture of ${mat} could not be read.`); const k = Math.min(1, most / Math.max(m.width, m.height)) * (m.vmt?.decalScale ?? 0.25); return [m.width * k, m.height * k]; };
+const natural = (c: Claude, mat: string, most = 512): P2 => { const m = c.ed.lib.material(mat); if (m.state !== 'ok') throw new Say(unread(c, mat)); const k = Math.min(1, most / Math.max(m.width, m.height)) * (m.vmt?.decalScale ?? 0.25); return [m.width * k, m.height * k]; };
 
 async function placePicture(c: Claude, a: Args) {
   const d = c.d, notes = new Set<string>(), made: number[] = [], now: Get = (u) => d.objects.get(u), old = new Map<Args, Entity[]>(), need = new Set<string>();

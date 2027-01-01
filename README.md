@@ -30,7 +30,7 @@ New versions download in the background and are put in place when you close Mall
 - Turn brushes into props and back.
 - Make models from Blender, FBX, OBJ or SMD files, and decompile the ones a game has.
 - Edit materials and textures with a 3D preview.
-- Edit particle effects while they play, cut and loop sounds, and set up named sounds.
+- Edit particle effects while they play, cut and loop sounds, set up named sounds, and build soundscapes, the background sounds of a place.
 - Open and make `.vpk` packages, build captions, and build models from `.qc` files.
 - Open a compiled map (`.bsp`) and edit it.
 
