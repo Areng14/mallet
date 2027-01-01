@@ -1,23 +1,127 @@
+<img src="design/icon/mallet.svg" width="72" alt="">
+
 # Mallet
 
-A map editor for Source games. It reads and writes the same `.vmf` files as Hammer.
+A map editor for Source games, with its own compile tools. It reads and writes the same `.vmf` files as Hammer, so you can switch between the two.
 
-- Start it with `Mallet.cmd`, or drop a `.vmf` onto that file.
-- After changing the code, run `npm start` to build and open it.
-- `npm run typecheck` checks types. `npm test` runs the tests against the maps on this computer.
+![Mallet with a Portal 2 chamber open in one 3D view and three flat views](design/readme/editor.jpg)
+
+## Get started
+
+You need Windows, [Node](https://nodejs.org) 22.12 or newer, and a Source game from Steam that comes with its map tools, such as Portal 2. [Go](https://go.dev/dl/) 1.26 is optional, but compiling is slower without it.
+
+1. Download this repository.
+2. Open `Mallet.cmd`. The first start installs and builds everything, so it takes longer.
+3. Open a map with Ctrl+O, or drop a `.vmf` onto `Mallet.cmd`.
+
+Mallet finds your Steam games by itself.
+
+## What it can do
+
+**Build**
+- Draw, cut, bend, bevel, hollow and merge brushes, and sculpt or paint terrain.
+- Drag a face to push or pull it, and give it a texture where it is.
+- Place fizzlers and laser fields between two walls with one click.
+- Scatter props, repeat things along a path, and resize props to any size.
+- Turn brushes into props and back.
+
+**See it before you compile**
+- The 3D view shows lighting, shadows, water, glass, particles and moving parts.
+- Catapults, funnels, lasers and gel show where they lead.
+- Connections between entities can be drawn as a graph.
+- Problems lists mistakes, and leaks show where they are.
+
+**Work on bigger maps**
+- Projects keep maps, scripts and custom files together, and open as tabs.
+- The script editor knows the names in your map.
+- Instances, prefabs, visgroups and notes keep things tidy.
+- Finished maps can go to the Steam Workshop.
+
+Press Ctrl+K to find any command, and F1 for all shortcuts.
+
+## Compiling
+
+Press F9 to compile, or Shift+F9 to play from where the camera is.
+
+Mallet replaces Valve's compile tools with its own. If one of them can't handle a map, Valve's tool does that step instead.
+
+| Step | Mallet's tool | Valve's tool | What Mallet adds |
+| --- | --- | --- | --- |
+| Clean-up | `mseal`, `mopt` | none | Closes tiny leaks and removes faces nobody can see |
+| Geometry | `mbsp` | `vbsp` | Turns brushes into the map file without Valve's tool |
+| Visibility | `mvis` | `vvis` | Seconds instead of minutes on hard maps |
+| Lighting | `mrad` | `vrad` | Runs on the graphics card, with ray tracing where it can |
+| Reflections | built in | `buildcubemaps` in the game | Places and draws cubemaps while compiling |
+| Packing | built in | none | Puts the custom files a map uses into it |
+
+[HammerAddons](https://github.com/TeamSpen210/HammerAddons) runs by itself if it is installed. Steps that haven't changed are reused, so the next compile is faster.
+
+As an example, `mvis` took 0.84 seconds on Portal 2's Laser Catapult, and Valve's `vvis` took 214 seconds. That was on an i9-14900K.
+
+### Lighting
+
+| Choice | What you get |
+| --- | --- |
+| Fast | A quick check while you build |
+| Full Valve | Light like Valve's own |
+| Full Mallet | Softer shadows, warmer and cooler colors, glowing lamps, and walls and glass that reflect their room |
+| Ultra Valve, Ultra Mallet | The same looks with finer shadows, and a longer wait |
+
+![The same cube dropper in stock Portal 2 and lit by Mallet on Full](design/readme/lighting.jpg)
+
+## Your work is safe
 
 Saving keeps the previous version next to the map as `.vmx`. Unsaved work is kept every 15 seconds and offered again after a crash.
 
 ## Let an AI app work on your map
 
-1. In Mallet, open Settings, AI apps (Ctrl+,) and click your app: Claude Code, Claude Desktop, ChatGPT, Cursor, Copilot or Gemini. Each app needs this once, and it needs Node.
-2. Quit the app, also from its icon by the clock, and open it again. For Claude Code, start a new session.
-3. Ask, for example, "why doesn't the exit door open?"
+1. In Mallet, open Settings (Ctrl+,), go to AI apps and click your app: Claude Code, Claude Desktop, ChatGPT, Cursor, Copilot or Gemini.
+2. Quit that app fully, also from its icon by the clock, and open it again. For Claude Code, start a new session.
+3. Ask it something, such as "why doesn't the exit door open?"
 
-ChatGPT shares this with Codex, Copilot with VS Code, and Gemini with Antigravity. ChatGPT Classic and websites cannot connect. Untick **Let AI apps connect** to keep them all out.
+The AI works on the map you have open, and each of its changes is one step you can undo in History.
 
-The AI works on the map in the open window, and the status bar shows who is connected. Each of its changes is one step in History, marked with its name. It saves to its own copy, and asks you in Mallet before it overwrites or deletes a file of yours, reads one from elsewhere on the computer, starts the game or changes which game is used. It can do nearly everything the window can, looks inside instances from the map that uses them, and cannot run other programs. Its compiles are separate maps ending in `_ai`. Only programs on this computer that can read your Mallet settings folder can connect.
+- **Your files:** it saves to its own copy. It asks you before it overwrites or deletes a file of yours, or reads one from elsewhere on the computer.
+- **The game:** it asks before it starts the game or changes which game is used. Its compiles are separate maps ending in `_ai`.
+- **Other programs:** it can't run them.
+- **Turning it off:** untick **Let AI apps connect**.
 
-`npm test` also runs these tools in a Mallet of its own, off the screen. Set `MALLET_COMPILE=1` to include a real compile, which briefly writes to the game's folder.
+ChatGPT shares this with Codex, Copilot with VS Code, and Gemini with Antigravity. ChatGPT Classic and websites can't connect.
 
-`src/core` holds the map formats and geometry, `src/view` the 3D and flat views and the tools, `src/ui` the interface, and `electron` the file, game and compile code. `src/mcp` is what an AI app can do in Mallet, `electron/mcp.ts` lets it in, `electron/mcp-apps.ts` sets the apps up, and `electron/mcp-stdio.ts` is the program they start.
+## Where it stands
+
+Mallet is at version 0.1, and Portal 2 gets most of the testing.
+
+- Half-Life 2, its Episodes, Portal, Portal 2: Community Edition and many mods also open. Some of their maps use Valve's compile tools for a step or more.
+- Black Mesa's lighting always comes from its own `vrad`.
+- Lighting is only tested on an NVIDIA card so far. It is built to work on AMD and Intel cards too.
+- Ultra is only tried on a few full maps.
+- Publishing to the Workshop has not been tried for real yet.
+
+## Working on Mallet
+
+| Command | What it does |
+| --- | --- |
+| `npm install` | Gets what the code needs |
+| `npm start` | Builds Mallet and opens it |
+| `npm run typecheck` | Checks the types |
+| `npm test` | Runs the tests, some of them on the games and maps on this computer |
+
+`npm test` also runs the AI tools in a Mallet of its own, off the screen. Set `MALLET_COMPILE=1` to include a real compile, which briefly writes to the game's folder.
+
+| Folder | What is in it |
+| --- | --- |
+| `src/core` | Map formats, geometry, `mopt` and `mseal` |
+| `src/view` | The 3D and flat views, and the tools |
+| `src/ui` | The windows and panels |
+| `src/light` | `mrad` |
+| `src/script` | Help for scripts |
+| `src/mcp` | What an AI app can do in Mallet |
+| `electron` | Files, games and compiling |
+| `compiler` | The Go programs: `mvis`, `mbsp` and ray tracing |
+| `vscode` | An extension for Mallet's scripts in VS Code, not tried there yet |
+| `tests` | Tests |
+
+[compiler/DESIGN.md](compiler/DESIGN.md) explains how the compile tools work and why.
+
+Mallet is not made or endorsed by Valve. It uses the games you have installed and includes none of their files.
