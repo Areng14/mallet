@@ -143,7 +143,7 @@ describe.skipIf(!GAME)('shapes for AI apps', () => {
   test('things fall for real, in one step of the AI', async () => {
     await box([-256, -256, -16], [256, 256, 0]); await ok('create', { items: [{ class: 'prop_weighted_cube', name: 'cube', at: [0, 0, 120], angles: '20 10 5' }, { class: 'logic_relay', name: 'still', at: [0, 0, 50] }] }); const n = await steps();
     const f = await ok('let_fall', { target: ['cube', 'still'] }); expect(f.objects.length).toBe(1); expect(f.objects[0].at[2]).toBeLessThan(40); expect(f.objects[0].at[2]).toBeGreaterThan(10); expect(f.notes.join()).toMatch(/still.*did not move/);
-    const h = (await ok('map_info')).recent_changes; expect(h.length).toBe(Math.min(8, n + 1)); expect(h.at(-1)).toMatch(/^Let fall \(Claude\)$/); await ok('undo'); expect((await look('cube')).at).toEqual([0, 0, 120]); expect(await bad('let_fall', { target: 'still' })).toMatch(/can fall/); await ok('undo', { steps: 2 });
+    const h = (await ok('map_info')).recent_changes; expect(h.length).toBe(Math.min(8, n + 1)); expect(h.at(-1)).toMatch(/^Drop with physics \(Claude\)$/); await ok('undo'); expect((await look('cube')).at).toEqual([0, 0, 120]); expect(await bad('let_fall', { target: 'still' })).toMatch(/can fall/); await ok('undo', { steps: 2 });
   }, 60000);
 
   test('brush entities, gates, terrain and overlays over a hole', async () => {

@@ -1,6 +1,6 @@
 // Compiling for AI apps: the same steps as the user's own compile, on a copy of the map.
 import type { AiJob, CompileEvent } from '../../api';
-import { areaOf, withArea, areasOf, withAreas } from '../../core/area';
+import { areaOf, withArea, areasOf, withAreas, pickedOf } from '../../core/area';
 import { geoOf } from '../../core/solid';
 import type { Doc } from '../../core/doc';
 import { BASIC, type CompilePrefs, presetOf, usePreset } from '../../core/expert';
@@ -58,8 +58,13 @@ function boxOf(c: Claude, a: Args): Box | null {
   if (a.area_around !== undefined) return fit(c, a.area_around);
   if (a.area === undefined) return null;
   if (typeof a.area === 'string') { const b = areaOf(c.d.meta); if (a.area !== 'chosen') { const { list } = areasOf(c.d.meta), hit = list.find((x) => x.name.toLowerCase() === a.area.trim().toLowerCase()); if (!hit) throw new Say(`There is no area named "${a.area}". ${list.length ? `There are: ${list.map((x) => x.name).join(', ')}.` : 'None is saved.'} Give {min, max}, a name, or "chosen".`); return hit.box; } if (!b) throw new Say('The user has not chosen an area in this map. Give area as {min, max}.'); return b; }
-  const b = a.area as Box; if (b.min.some((x, i) => x >= b.max[i])) throw new Say('area: min must be below max on every axis.');
+  const b = a.area as Box, ok = (p: unknown) => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite); if (!ok(b?.min) || !ok(b?.max)) throw new Say('area: give {min, max} as points, a saved name, or "chosen".'); if (b.min.some((x, i) => x >= b.max[i])) throw new Say('area: min must be below max on every axis.');
   return b;
+}
+/** The areas to compile together, the first one leading. */
+function boxesOf(c: Claude, a: Args): Box[] {
+  const all = a.area === undefined ? [a] : (Array.isArray(a.area) ? a.area : [a.area]).map((area: unknown) => ({ ...a, area })); if (!all.length) throw new Say('area: the list is empty.');
+  return all.flatMap((x: Args) => { const b = boxOf(c, x); if (!b) return []; if (x.area !== 'chosen') return [b]; const { list } = areasOf(c.d.meta); return pickedOf(c.d.meta).map((i) => list[i].box); });
 }
 const eyeOf = (ed: Editor) => { const v = ed.views[0]; return { at: [v.eye[0], v.eye[1], v.eye[2] - 64], yaw: v.yaw }; };
 
@@ -77,14 +82,14 @@ function plan(c: Claude, a: Args): { job: AiJob; notes: string[] } {
   for (const [k, to] of [['hdr', 'hdr'], ['only_entities', 'onlyEnts'], ['pack', 'pack'], ['seal', 'mseal'], ['optimize', 'mopt'], ['hammer_addons', 'addons'], ['from_scratch', 'scratch']] as const) if (a[k] !== undefined) job[to] = a[k];
   if (a.valve_tools) Object.assign(job, { mbsp: !a.valve_tools.includes('geometry'), mvis: !a.valve_tools.includes('visibility'), mrad: !a.valve_tools.includes('lighting') });
   if (job.light === 'best' && job.mrad === false) throw new Say("Ultra lighting needs Mallet's own lighting tool. Use lighting full, or leave lighting out of valve_tools.");
-  const box = boxOf(c, a), s = a.start_at;
+  const boxes = boxesOf(c, a), s = a.start_at;
   if (typeof s === 'string' && s !== 'user_camera') throw new Say('start_at must be {at, yaw}, or "user_camera".');
   const here = s === undefined ? undefined : typeof s === 'string' ? eyeOf(ed) : { at: s.at as number[], yaw: s.yaw ?? 0 };
   if (here) job.here = here;
-  if (box) {
+  if (boxes.length) {
     if (job.onlyEnts) { if (a.only_entities) throw new Say('only_entities does not work with an area.'); job.onlyEnts = false; }
-    if (!c.d.entities().length && !solidsOf(c.d).length || ![...c.d.objects.values()].some((o) => { const b = o.kind === 'solid' ? geoOf(o).box : ed.bounds([o.uid]); return b.min.every((x, i) => x < box.max[i] && b.max[i] > box.min[i]); })) throw new Say('There is nothing in that area.');
-    job.part = { min: box.min, max: box.max, eye: here ?? eyeOf(ed) };
+    if (!c.d.entities().length && !solidsOf(c.d).length || ![...c.d.objects.values()].some((o) => { const b = o.kind === 'solid' ? geoOf(o).box : ed.bounds([o.uid]); return boxes.some((box) => b.min.every((x, i) => x < box.max[i] && b.max[i] > box.min[i])); })) throw new Say(boxes.length > 1 ? 'There is nothing in those areas.' : 'There is nothing in that area.');
+    const [box, ...more] = boxes; job.part = { min: box.min, max: box.max, ...(more.length ? { more } : {}), eye: here ?? eyeOf(ed) };
   }
   if (job.onlyEnts) {
     const was = of(c).whole.get(c.d), l = solidsOf(c.d);
@@ -159,6 +164,7 @@ export const compileRun: Record<string, Run> = {
     else if (act === 'hide_leak') { if (!ed.leak) throw new Say('No leak line is shown in this map.'); ed.setLeak(undefined); return { done: 'The red leak line is gone.' }; }
     else if (act === 'set_area') {
       if (ed.busy) throw new Say('The user is dragging something in the map right now. Try again in a moment.');
+      if (Array.isArray(a.area)) throw new Say('set_area takes one area. Give several to action start instead.');
       const b = boxOf(c, a), was = areaOf(c.d.meta); if (!b && !was) throw new Say('Give area or area_around. No area is chosen now, so there is none to remove.');
       if (a.area_name !== undefined && (!b || !a.area_name.trim())) throw new Say('area_name goes with area or area_around.');
       const had = areasOf(c.d.meta), who = a.area_name?.trim(), at = had.list.findIndex((x) => who && x.name.toLowerCase() === who.toLowerCase()), list = who ? at < 0 ? [...had.list, { name: who, box: b! }] : had.list.map((x, i) => (i === at ? { ...x, box: b! } : x)) : had.list, next = who ? withAreas(c.d.meta, list, at < 0 ? list.length - 1 : at) : withArea(c.d.meta, b); if (b && !areaOf(next)) throw new Say('A box from -1024 to 1024 on every axis counts as no area in map files. Make it a little larger or smaller.');

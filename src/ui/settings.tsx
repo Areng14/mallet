@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { type Editor, DEFAULTS, type Prefs, PREVIEWS, type Shade, SHADES } from '../view/editor';
+import { type Editor, DEFAULTS, type Prefs, type Shade, SHADES } from '../view/editor';
 import { QUALITIES, type Quality } from '../view/quality';
 import type { Ui } from './commands';
 import { KeysPage } from './keys';
@@ -9,7 +9,7 @@ import { Button, Num, Row, Select } from './kit';
 
 const PAGES = [['general', 'General'], ['camera', 'Camera'], ['editing', 'Editing'], ['view', 'Views'], ['keys', 'Shortcuts'], ['ai', 'AI apps']] as const;
 /** What each page changes, so that its reset button leaves the others alone. */
-const OWN: Record<typeof PAGES[number][0], (keyof Prefs)[]> = { general: ['theme', 'zoom', 'start', 'backup', 'kept', 'updates'], camera: ['speed', 'look'], editing: ['turn', 'boxIn', 'snap', 'groups', 'children', 'lock', 'scaleLock', 'whole', 'texScale', 'lightScale'], view: ['shade', 'quality', 'previews', 'helpers', 'showLinks', 'showNotes', 'marker', 'grid3', 'showGrid', 'gridInk', 'names'], keys: ['keys'], ai: [] };
+const OWN: Record<typeof PAGES[number][0], (keyof Prefs)[]> = { general: ['theme', 'zoom', 'volume', 'start', 'backup', 'kept', 'updates'], camera: ['speed', 'look', 'far'], editing: ['turn', 'boxIn', 'snap', 'groups', 'children', 'lock', 'scaleLock', 'whole', 'texScale', 'lightScale'], view: ['shade', 'quality', 'gridInk'], keys: ['keys'], ai: [] };
 
 /** Whether Windows opens maps with Mallet. */
 function OpensWith({ ed }: { ed: Editor }) {
@@ -32,7 +32,8 @@ export function Settings({ ed, ui }: { ed: Editor; ui: Ui }) {
         <Row label="Game"><div className="line"><span className="grow" title={ed.game?.dir}>{ed.game?.name ?? 'None'}</span><Button onClick={() => ui.open({ id: 'games' })}>Change</Button></div></Row>
         <Row label="Colors" htmlFor="s-c"><Select id="s-c" value={p.theme} options={[['system', 'Match Windows'], ['light', 'Light'], ['dark', 'Dark']]} onChange={(v) => ed.set('theme', v as Prefs['theme'])} /></Row>
         <Row label="Size" tip="How big text and buttons are, in every Mallet window." htmlFor="s-z"><Select id="s-z" value={String(p.zoom)} options={[0.9, 1, 1.1, 1.25, 1.5].map((x) => [String(x), `${Math.round(x * 100)}%`])} onChange={(v) => ed.set('zoom', +v)} /></Row>
-        <Row label="When Mallet opens" htmlFor="s-o"><Select id="s-o" value={p.start} options={[['empty', 'Start with an empty map'], ['last', 'Open the last map']]} onChange={(v) => ed.set('start', v as Prefs['start'])} /></Row>
+        <Row label="Sound volume" tip="How loud Mallet plays sounds. Maps do not change." htmlFor="s-v"><Select id="s-v" value={String(p.volume)} options={[...([0, 0.25, 0.5, 0.75, 1].includes(p.volume) ? [] : [p.volume]), 0, 0.25, 0.5, 0.75, 1].sort((a, b) => a - b).map((x) => [String(x), x ? `${Math.round(x * 100)}%` : 'Off'])} onChange={(v) => ed.set('volume', +v)} /></Row>
+        <Row label="When Mallet opens" htmlFor="s-o"><Select id="s-o" value={p.start} options={[['empty', 'Start with an empty map'], ['last', 'Open the last map'], ['tabs', 'Open the maps from last time']]} onChange={(v) => ed.set('start', v as Prefs['start'])} /></Row>
         <Row label="Recovery copy" tip="Mallet keeps a copy of unsaved work and offers it back if it closes unexpectedly. Your map file is only changed when you save." htmlFor="s-b"><Select id="s-b" value={String(p.backup)} options={[['15', 'Every 15 seconds'], ['60', 'Every minute'], ['300', 'Every 5 minutes'], ['0', 'Off']]} onChange={(v) => ed.set('backup', +v)} /></Row>
         <Row label="Older versions" tip="Each save keeps the map as it was before. Besides these, the newest of each day stays for 30 days. File, Older versions brings one back." htmlFor="s-k"><Select id="s-k" value={String(p.kept)} options={[10, 20, 50, 100].map((n) => [String(n), `Keep the last ${n}`])} onChange={(v) => ed.set('kept', +v)} /></Row>
         <OpensWith ed={ed} />
@@ -43,6 +44,7 @@ export function Settings({ ed, ui }: { ed: Editor; ui: Ui }) {
         <Row label="Wheel step" tip="Map units the 3D camera moves for each step of the mouse wheel. Shift makes it go further." htmlFor="s-w"><Num id="s-w" value={k.wheel} min={8} max={1024} step={16} onCommit={(v) => look({ wheel: Math.round(v) })} /></Row>
         <Row label="Mouse speed" tip="How far the camera turns when the mouse moves. 1 is normal." htmlFor="s-m"><Num id="s-m" value={k.speed} min={0.1} max={5} step={0.1} onCommit={(v) => look({ speed: v })} /></Row>
         <Row label="Field of view" tip="How much the 3D view shows from top to bottom, in degrees." htmlFor="s-f"><Num id="s-f" value={k.fov} min={40} max={110} step={5} onCommit={(v) => look({ fov: v })} /></Row>
+        <Row label="Draw distance" tip="The 3D view leaves out what is further away than this. A shorter distance is quicker to draw in big maps." htmlFor="s-d"><Select id="s-d" value={String(p.far)} options={[['0', 'No limit'], ...[1024, 2048, 4096, 8192, 16384].map((x) => [String(x), `${x.toLocaleString()} units`] as [string, string])]} onChange={(v) => ed.set('far', +v)} /></Row>
         {check('Mouse up looks down', k.invert, (v) => look({ invert: v }))}
         {check('Start flying gently', k.ease, (v) => look({ ease: v }), 'The camera takes a moment to reach full speed, so a short tap moves it only a little.')}</>}
       {page === 'editing' && <>
@@ -60,14 +62,7 @@ export function Settings({ ed, ui }: { ed: Editor; ui: Ui }) {
         <Row label="Shading" htmlFor="s-h"><Select id="s-h" value={p.shade} options={SHADES} onChange={(v) => ed.set('shade', v as Shade)} /></Row>
         <Row label="3D quality" tip="Sharpness, smooth edges, shadows and reflections in the 3D view. Lower is quicker to draw, which helps with big maps and slow graphics cards. Compiled maps look the same either way." htmlFor="s-q"><Select id="s-q" value={p.quality} options={QUALITIES} onChange={(v) => ed.set('quality', v as Quality)} /></Row>
         <Row label="Grid lines" htmlFor="s-g"><Select id="s-g" value={p.gridInk} options={[['faint', 'Faint'], ['normal', 'Normal'], ['strong', 'Strong']]} onChange={(v) => ed.set('gridInk', v as Prefs['gridInk'])} /></Row>
-        {PREVIEWS.map(([x, n]) => <div key={x}>{check(n, p.previews[x], (v) => ed.set('previews', { ...p.previews, [x]: v }))}</div>)}
-        {check('Ranges and cones', p.helpers, (v) => ed.set('helpers', v), 'How far a selected light or sound reaches, the cone of a spotlight, and points such as the ends of a hinge.')}
-        {check('Notes', p.showNotes, (v) => ed.set('showNotes', v))}
-        {check('Directions in the 3D view', p.marker, (v) => ed.set('marker', v), 'Shows which way X, Y and Z go, and where the camera is, in the lower left corner.')}
-        {check('Grid in flat views', p.showGrid, (v) => ed.set('showGrid', v))}
-        {check('Grid in the 3D view', p.grid3, (v) => ed.set('grid3', v), 'Lies level with the bottom of what was last selected.')}
-        {check('Names in flat views', p.names, (v) => ed.set('names', v))}
-        {check('Output lines', p.showLinks, (v) => ed.set('showLinks', v), 'Lines between entities that send outputs to each other.')}</>}
+        <Row label="Shown"><Button onClick={() => ui.open({ id: 'look' })}>Show and hide…</Button></Row></>}
       {page === 'keys' && <KeysPage ed={ed} ui={ui} />}
       {page === 'ai' && <AiPage ed={ed} />}
     </div>

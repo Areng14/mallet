@@ -62,7 +62,7 @@ export function fly(who: Flier, p: Vec3, v: Vec3, walls: Walls, push?: Push): Fl
 const straight = (w: Flier, v: Vec3, speed: number): Vec3 => (w === 'player' && Math.abs(v[0]) <= 0.001 && Math.abs(v[1]) <= 0.001 ? [v[0], v[1], speed * 1.5] : v);
 
 /** Who a trigger's flags let in. */
-const lets = (e: Entity): Flier[] => { const f = num(e, 'spawnflags', 1); return [...(f & 1 || f & 64 ? ['player' as const] : []), ...(f & 8 || f & 64 ? ['prop' as const] : [])]; };
+export const lets = (e: Entity): Flier[] => { const f = num(e, 'spawnflags', 1); return [...(f & 1 || f & 64 ? ['player' as const] : []), ...(f & 8 || f & 64 ? ['prop' as const] : [])]; };
 /** Where something in the trigger is: on the floor below its middle, or on the trigger's own bottom when there is none. */
 const standing = (w: Flier, box: Box, walls: Walls): Vec3 => { const mid = boxCenter(box), floor = walls.sweep(mid, [mid[0], mid[1], box.min[2] - 24]); return [mid[0], mid[1], Math.max(floor ? floor.p[2] : box.min[2], box.min[2] - 24) + HALF[w][2] + 0.1]; };
 /** The speeds a catapult gives to someone at `at`. */

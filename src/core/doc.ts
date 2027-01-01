@@ -3,6 +3,7 @@ import { readOverlay, isOverlay, transformOverlay } from './overlay';
 import { type Box, emptyBox, growBox, type Mat, applyPoint, applyVec, matToAngles, anglesToMat, compose, parseVec, unionBox, validBox, vecStr, type Vec3, det } from './math';
 import { withQuotes } from './quotes';
 import { classOf, type Entity, keyOf, type Meta, newEditor, type Obj, type Solid, WORLD, withKey } from './model';
+import { paintReady, paints, readyPaint } from './paintmap';
 import { follow } from './reshape';
 import { geoOf, type LockOpts, transformSolid } from './solid';
 import { blankMeta, type MapData, readVMF, writeVMF } from './vmf';
@@ -87,6 +88,8 @@ export class Doc {
   edit(name: string, fn: (tx: Tx) => void, key?: string) {
     const tx = new Tx(this);
     fn(tx);
+    // The first thing with paint turns paint on for the map, in the same step.
+    if (!paintReady(tx.meta.world) && [...tx.touched].some(([u, o]) => paints(o) && !paints(this.objects.get(u)))) tx.meta = { ...tx.meta, world: readyPaint(tx.meta.world) };
     const changes: Change[] = [];
     for (const [uid, after] of tx.touched) { const before = this.objects.get(uid); if (before !== after) changes.push([uid, before, after]); }
     const sel = new Set([...tx.sel].filter((u) => tx.get(u)));

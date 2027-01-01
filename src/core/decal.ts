@@ -1,13 +1,12 @@
-import type { Doc } from './doc';
 import { add, dot, mul, parseVec, sub, cross, type Vec3 } from './math';
 import { dispPoints, dispTris } from './disp';
 import { classOf, type Entity, isTool, keyOf, type Solid } from './model';
-import { type Overlay, type P2, under, upright } from './overlay';
+import { type Brushes, type Overlay, type P2, under, upright } from './overlay';
 import { geoOf } from './solid';
 
 export const isDecal = (e: { kind: string } | null | undefined): boolean => e?.kind === 'entity' && classOf(e as Entity).toLowerCase() === 'infodecal';
 /** The surface a decal sticks to: the nearest one it sits against. */
-function surfaceAt(at: Vec3, d: Doc): Vec3 | null {
+function surfaceAt(at: Vec3, d: Brushes): Vec3 | null {
   let best = 8, n: Vec3 | null = null;
   for (const o of d.objects.values()) {
     if (o.kind !== 'solid') continue;
@@ -30,7 +29,7 @@ function surfaceAt(at: Vec3, d: Doc): Vec3 | null {
   return n;
 }
 /** A decal as the picture the game will paint, turned the way the game turns it. */
-export function decalPicture(at: Vec3, material: string, size: P2, d: Doc, normal?: Vec3): Overlay | null {
+export function decalPicture(at: Vec3, material: string, size: P2, d: Brushes, normal?: Vec3): Overlay | null {
   const n = normal ?? surfaceAt(at, d); if (!n) return null;
   const [w, h] = [size[0] / 2, size[1] / 2], r: Overlay = { o: at, n, ...upright(n, [0, n[2] < 0 ? -1 : 1, 0]), pts: [[-w, -h], [-w, h], [w, h], [w, -h]], tu: [0, 1], tv: [1, 0], material, sides: [], order: 0 };
   // Bring it onto the surface when the marker floats a little off it.

@@ -567,10 +567,16 @@ export class Particles {
     return this.loading ??= effectsOf(this.lib).then((e) => { if (era !== this.era) return; this.fx = e; for (const b of e.bad) console.warn('Particle file skipped', b.file, b.why); this.stamp = []; this.onReady(); }).catch((e) => { console.warn('Particles were not read', e); });
   }
   /** Names of every effect the game can play by name. Empty until they are read; `onReady` tells when. */
-  list(): string[] { void this.load(); const f = this.fx; return f ? [...f.systems.values()].filter((s) => s.at.get('preventnamebasedlookup') !== true).map((s) => s.name).sort((a, b) => a.localeCompare(b)) : []; }
+  list(): string[] { void this.load(); const f = this.fx; return f ? [...f.systems.values()].filter((s) => s.at.get('preventnamebasedlookup') !== true && /^[\x20-\x7e]+$/.test(s.name)).map((s) => s.name).sort((a, b) => a.localeCompare(b)) : []; }
   /** Plays one effect by itself, for a browser. Null ends it. */
   show(name: string | null, at: Vec3 = [0, 0, 0]) { this.demo?.stop(); this.demo = null; if (!name) return; void this.load(); this.demo = new Root(name, true, (o, d) => (d[2] < -0.9 ? Math.max(0, o[2] - at[2] + 64) : null)); this.demo.cps.own.set(0, translation(at)); }
 
+  /** How far the effect shown by itself reaches, once it plays. */
+  reach() { return this.demo?.sys && this.demo.sys.count() ? this.demo.r : 0; }
+  /** The effect shown by itself draws nothing, or the game has no such effect. */
+  get idle() { return !!this.fx && !!this.demo && this.plan(this.demo.name) === null; }
+  /** Ends everything this one made. What was read from the game stays for the others. */
+  free() { this.era++; for (const r of this.roots.values()) r.stop(); this.demo?.stop(); this.demo = null; for (const s of this.sheaves.values()) s.free(); this.sheaves.clear(); this.eye.geometry.dispose(); (this.eye.material as THREE.Material).dispose(); }
   /** Reads the map's effects again. `visible` says which objects are not hidden. */
   sync(doc: Doc, visible: (uid: number) => boolean, o: SyncOptions = {}) {
     const stamp = [o.stamp, doc, doc.selection, this.fx, o.drag?.join()]; if (o.stamp !== undefined && stamp.every((x, i) => x === this.stamp[i])) return; this.stamp = stamp;

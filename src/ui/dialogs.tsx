@@ -1,5 +1,5 @@
-import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Play, Search, Square } from 'lucide-react';
+import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { ChevronDown, Play, Search, Square } from 'lucide-react';
 import type { Doc } from '../core/doc';
 import type { Entity } from '../core/model';
 import { type Where, modelsOf, replaceMaterial, replaceModel, replaceText } from '../core/replace';
@@ -9,15 +9,15 @@ import type { Editor } from '../view/editor';
 import { transformObj, copyText, pasteInto } from '../core/doc';
 import { about, boxCenter, compose, rotation, scaling, translation, type Vec3 } from '../core/math';
 import { classOf } from '../core/model';
-import { areaOf } from '../core/area';
 import { type Limit, limitsOfBsp, part } from '../core/limits';
 import { goToLeak } from '../view/leak';
 import { applyTransform } from '../view/tools';
 import { readVMF } from '../core/vmf';
+import { hollow } from '../core/solid';
 import { type Cmd, commands, doHollow, goTo, nameOf, TOOL_NAMES, toolKeys, type Ui } from './commands';
 import { pickLight } from '../core/expert';
 import { lightNow, lights, Presets, Steps, ultraOk } from './expert';
-import { Button, Combo, Dialog, match, Num, Row, Segment, Select } from './kit';
+import { Axes, Button, Combo, Dialog, match, MenuButton, Num, Row, Segment, Select } from './kit';
 
 export function Games({ ed, onClose, first }: { ed: Editor; onClose(): void; first: boolean }) {
   const [g, set] = useState<Game[] | null>(null), [busy, setBusy] = useState(''), [q, setQ] = useState(''), l = g?.filter((x) => q.toLowerCase().split(/\s+/).every((w) => (x.name + ' ' + x.dir).toLowerCase().includes(w))) ?? [];
@@ -28,8 +28,14 @@ export function Games({ ed, onClose, first }: { ed: Editor; onClose(): void; fir
       <>{g.length > 8 && <div className="find"><Search size={14} aria-hidden /><input type="search" autoFocus aria-label="Find a game" placeholder={`Find in ${g.length} games`} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && l[0] && !busy) void pick(l[0].id); }} /></div>}{!l.length && <p className="none">None found.</p>}<div className="games">{l.map((x, i) => <Fragment key={x.id}>{x.modOf && !l[i - 1]?.modOf && <h3>Mods</h3>}<button type="button" autoFocus={i === 0 && g.length <= 8} disabled={!!busy} aria-current={x.id === ed.settings.game} onClick={() => void pick(x.id)}><b>{x.name}</b><span title={x.dir}>{busy === x.id ? 'Loading…' : x.dir}</span></button></Fragment>)}</div></>}
   </Dialog>;
 }
+/** Which areas of the map a compile is about. */
+function AreaRow({ ed, only, set, onClose }: { ed: Editor; only: boolean; set(v: boolean): void; onClose(): void }) {
+  const t = ed.tools.area, { list } = t.areas, on = t.picked, [open, setOpen] = useState(false), many = on.length > 1;
+  return <div className="line"><label className="check grow" title={many ? 'Compiles only what is inside the chosen areas, closed off all around, in a copy of the map. There is no wall where areas touch. Your map file and its full compile are not changed.' : 'Compiles only what is inside the area, closed off all around, in a copy of the map. Your map file and its full compile are not changed.'}><input type="checkbox" checked={only} disabled={!on.length} onChange={(e) => set(e.target.checked)} />{many ? 'Only these areas' : 'Only this area'}</label>
+    {list.length > 1 && <MenuButton className="btn small" open={open} setOpen={setOpen} title="Tick the areas to compile together." items={[...list.map((a, i) => ({ name: a.name, on: on.includes(i), stay: true, run: () => t.toggle(i) })), null, { name: 'All areas', off: on.length === list.length, stay: true, run: () => t.pick(list.map((_, i) => i)) }]}>{!on.length ? 'No area' : many ? `${on.length} areas` : list[on[0]].name}<ChevronDown size={14} aria-hidden /></MenuButton>}<Button small onClick={() => { onClose(); ed.project.leave(); ed.setTool('area'); }}>{on.length ? 'Change area' : 'Choose area'}</Button></div>;
+}
 export function Compile({ ed, onClose }: { ed: Editor; onClose(): void }) {
-  const area = areaOf(ed.doc.meta), areas = ed.tools.area.areas, only = !!area && !!ed.prefs.compile.part;
+  const { list } = ed.tools.area.areas, [area, ...more] = ed.tools.area.picked.map((i) => list[i].box), only = !!area && !!ed.prefs.compile.part;
   const c = ed.prefs.compile, run = ed.compiling, [scratch, setScratch] = useState(false), end = useRef<HTMLDivElement>(null); useSyncExternalStore(run.subscribe, run.now);
   const set = (p: Partial<typeof c>) => ed.set('compile', { ...c, ...p });
   // What the last compile said stays readable, but only for the map it was about.
@@ -41,7 +47,7 @@ export function Compile({ ed, onClose }: { ed: Editor; onClose(): void }) {
   const go = async () => {
     if (run.running || (ed.doc.dirty || !ed.path) && !await ed.save()) return;
     const eye = { at: [ed.eyes.eye[0], ed.eyes.eye[1], ed.eyes.eye[2] - 64], yaw: ed.eyes.yaw };
-    const job: CompileJob = { map: ed.path!, vis: c.vis as 'fast', light: (c.light === 'best' && !ultraOk(c) ? 'full' : c.light) as 'fast', look: c.light === 'full' || c.light === 'best' ? c.look ?? 'mallet' : undefined, hdr: c.hdr, run: c.run, here: c.here && c.run ? eye : undefined, ...(only ? { part: { min: area!.min, max: area!.max, eye } } : {}), onlyEnts: ents, pack: c.pack,
+    const job: CompileJob = { map: ed.path!, vis: c.vis as 'fast', light: (c.light === 'best' && !ultraOk(c) ? 'full' : c.light) as 'fast', look: c.light === 'full' || c.light === 'best' ? c.look ?? 'mallet' : undefined, hdr: c.hdr, run: c.run, here: c.here && c.run ? eye : undefined, ...(only ? { part: { ...area, ...(more.length ? { more } : {}), eye } } : {}), onlyEnts: ents, pack: c.pack,
       ...(pro ? { addons: c.addons, mvis: c.mvis !== false && !c.tools?.vvis, mbsp: c.mbsp !== false && !c.tools?.vbsp, mseal: c.mseal, mopt: c.mopt, mrad: c.mrad !== false && !c.tools?.vrad, scratch, own: c.own, tools: c.tools, more: { ...c.more, ...(c.mbsp !== false && !c.tools?.vbsp && !ents ? { vbsp: undefined } : {}), ...(c.mvis !== false && !c.tools?.vvis ? { vvis: undefined } : {}) } } : {}) };
     setScratch(false); await run.start(job, ed.path! + (only ? '|part' : ''));
   };
@@ -58,14 +64,14 @@ export function Compile({ ed, onClose }: { ed: Editor; onClose(): void }) {
       <label className="check"><input type="checkbox" checked={c.run} onChange={(e) => set({ run: e.target.checked })} />Play the map when done</label>
       <label className="check" title="You start where the 3D view's camera is now, in a copy of the map. Your map file is not changed."><input type="checkbox" checked={!!c.here} disabled={!c.run} onChange={(e) => set({ here: e.target.checked })} />Start at the camera</label>
       <label className="check" title="Keeps the last compiled brushes and lighting, and only updates entities. Much quicker when you changed logic alone."><input type="checkbox" checked={c.onlyEnts && !only} disabled={only} onChange={(e) => set({ onlyEnts: e.target.checked })} />Only update entities</label>
-      <div className="line"><label className="check grow" title="Compiles only what is inside the area, closed off all around, in a copy of the map. Your map file and its full compile are not changed."><input type="checkbox" checked={only} disabled={!area} onChange={(e) => set({ part: e.target.checked })} />{areas.list.length > 1 ? 'Only this area' : 'Only the chosen area'}</label>{areas.list.length > 1 && <Select aria-label="Area" value={String(areas.at)} options={[...(areas.at < 0 ? [['-1', 'None'] as [string, string]] : []), ...areas.list.map((a, i) => [String(i), a.name] as [string, string])]} onChange={(v) => ed.tools.area.choose(+v)} />}<Button small onClick={() => { onClose(); ed.project.leave(); ed.setTool('area'); }}>{area ? 'Change area' : 'Choose area'}</Button></div>
+      <AreaRow ed={ed} only={only} set={(v) => set({ part: v })} onClose={onClose} />
       <label className="check" title="Lights the map for both HDR and standard displays."><input type="checkbox" checked={c.hdr} disabled={c.onlyEnts && !only} onChange={(e) => set({ hdr: e.target.checked })} />HDR lighting</label>
       <label className="check" title="Puts the custom materials, models, sounds and scripts the map uses into the map, so it works for other players. On by default with Full and Ultra lighting."><input type="checkbox" checked={c.pack ?? (c.light === 'full' || c.light === 'best')} onChange={(e) => set({ pack: e.target.checked })} />Pack custom files</label>
     </fieldset>}
     {pro && <Steps c={c} set={set} ents={ents} off={running} />}
     {pro && <fieldset disabled={running} className="rows opts">
       <label className="check" title="Keeps the last compiled brushes and lighting, and only updates entities. Much quicker when you changed logic alone."><input type="checkbox" checked={c.onlyEnts && !only} disabled={only} onChange={(e) => set({ onlyEnts: e.target.checked })} />Only update entities</label>
-      <div className="line"><label className="check grow" title="Compiles only what is inside the area, closed off all around, in a copy of the map. Your map file and its full compile are not changed."><input type="checkbox" checked={only} disabled={!area} onChange={(e) => set({ part: e.target.checked })} />{areas.list.length > 1 ? 'Only this area' : 'Only the chosen area'}</label>{areas.list.length > 1 && <Select aria-label="Area" value={String(areas.at)} options={[...(areas.at < 0 ? [['-1', 'None'] as [string, string]] : []), ...areas.list.map((a, i) => [String(i), a.name] as [string, string])]} onChange={(v) => ed.tools.area.choose(+v)} />}<Button small onClick={() => { onClose(); ed.project.leave(); ed.setTool('area'); }}>{area ? 'Change area' : 'Choose area'}</Button></div>
+      <AreaRow ed={ed} only={only} set={(v) => set({ part: v })} onClose={onClose} />
       <label className="check" title="Does every step again for the next compile, instead of reusing results that have not changed."><input type="checkbox" checked={scratch} disabled={ents} onChange={(e) => setScratch(e.target.checked)} />Compile from scratch</label></fieldset>}
     {errors > 0 && !running && !done && <p className="bad">{errors === 1 ? 'There is 1 error' : `There are ${errors} errors`} in the Problems panel that may stop this.</p>}
     {(running || done) && <div className="compiling"><div className="load" role="progressbar" aria-label="Compile progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(run.part * 100)}><i style={{ width: `${run.part * 100}%` }} /></div><span>{run.left}</span></div>}
@@ -109,8 +115,8 @@ export function Duplicate({ ed, onClose }: { ed: Editor; onClose(): void }) {
   };
   return <Dialog title="Repeat copies" onClose={onClose} foot={<><span className="grow" /><Button onClick={onClose}>Cancel</Button><Button kind="primary" onClick={go}>Make {n} copies</Button></>}><div className="rows">
     <Row label="Copies" htmlFor="d-n"><Num id="d-n" autoFocus min={1} max={500} value={n} onCommit={setN} /></Row>
-    <Row label="Move each by"><Num aria-label="X" title="X" value={by[0]} onCommit={(v) => setBy([v, by[1], by[2]])} /><Num aria-label="Y" title="Y" value={by[1]} onCommit={(v) => setBy([by[0], v, by[2]])} /><Num aria-label="Z" title="Z" value={by[2]} onCommit={(v) => setBy([by[0], by[1], v])} /></Row>
-    <Row label="Turn each by" tip="Degrees around each axis.">{(['X', 'Y', 'Z'] as const).map((x, i) => <Num key={x} aria-label={`Turn around ${x}`} title={x} step={15} value={turn[i]} onCommit={(v) => setTurn((o) => o.map((q, j) => (j === i ? v : q)) as Vec3)} />)}</Row>
+    <Row label="Move each by"><Axes><Num aria-label="X" value={by[0]} onCommit={(v) => setBy([v, by[1], by[2]])} /><Num aria-label="Y" value={by[1]} onCommit={(v) => setBy([by[0], v, by[2]])} /><Num aria-label="Z" value={by[2]} onCommit={(v) => setBy([by[0], by[1], v])} /></Axes></Row>
+    <Row label="Turn each by" tip="Degrees around each axis."><Axes>{(['X', 'Y', 'Z'] as const).map((x, i) => <Num key={x} aria-label={`Turn around ${x}`} step={15} value={turn[i]} onCommit={(v) => setTurn((o) => o.map((q, j) => (j === i ? v : q)) as Vec3)} />) as [ReactNode, ReactNode, ReactNode]}</Axes></Row>
     <label className="check" title="Copies get names of their own, and point at each other instead of at the originals."><input type="checkbox" checked={fresh} onChange={(e) => setFresh(e.target.checked)} />New names for each copy</label>
     <label className="check"><input type="checkbox" checked={grp} onChange={(e) => setGrp(e.target.checked)} />Group the result</label></div></Dialog>;
 }
@@ -123,11 +129,12 @@ export function Transform({ ed, onClose }: { ed: Editor; onClose(): void }) {
   };
   return <Dialog title="Transform" onClose={onClose} foot={<><span className="grow" /><Button onClick={onClose}>Cancel</Button><Button kind="primary" onClick={go}>Apply</Button></>}><div className="rows">
     <Row label="Change"><Segment label="Change" value={how} options={[['rotate', 'Rotate'], ['scale', 'Scale'], ['move', 'Move']]} onChange={(h) => { setHow(h); set(start[h]); }} /></Row>
-    <Row label={how === 'rotate' ? 'Degrees around' : how === 'scale' ? 'Times bigger on' : 'Units along'}>{(['X', 'Y', 'Z'] as const).map((n, i) => <Num key={how + n} aria-label={n} title={n} autoFocus={i === 0} step={how === 'rotate' ? 15 : how === 'scale' ? 0.25 : ed.prefs.grid} value={v[i]} onCommit={(x) => set((o) => o.map((q, k) => (k === i ? x : q)) as Vec3)} />)}</Row></div></Dialog>;
+    <Row label={how === 'rotate' ? 'Degrees around' : how === 'scale' ? 'Times bigger on' : 'Units along'}><Axes>{(['X', 'Y', 'Z'] as const).map((n, i) => <Num key={how + n} aria-label={n} autoFocus={i === 0} step={how === 'rotate' ? 15 : how === 'scale' ? 0.25 : ed.prefs.grid} value={v[i]} onCommit={(x) => set((o) => o.map((q, k) => (k === i ? x : q)) as Vec3)} />) as [ReactNode, ReactNode, ReactNode]}</Axes></Row></div></Dialog>;
 }
 export function Hollow({ ed, onClose }: { ed: Editor; onClose(): void }) {
-  const [w, set] = useState(Math.min(32, ed.prefs.grid)), [out, setOut] = useState('in');
-  return <Dialog title="Hollow" onClose={onClose} foot={<><span className="grow" /><Button onClick={onClose}>Cancel</Button><Button kind="primary" onClick={() => { doHollow(ed, out === 'in' ? w : -w); onClose(); }}>Hollow</Button></>}><div className="rows">
+  const solids = ed.doc.selectedSolids(), fits = (n: number) => solids.some((s) => hollow(s, n)?.length);
+  const [w, set] = useState(() => { let n = Math.min(32, ed.prefs.grid); while (n > 1 && !fits(n)) n = Math.max(1, Math.floor(n / 2)); return n; }), [out, setOut] = useState('in'), ok = fits(out === 'in' ? w : -w);
+  return <Dialog title="Hollow" onClose={onClose} foot={<><span className="grow">{!ok && <span className="bad" role="alert">The walls are too thick for {solids.length === 1 ? 'this brush' : 'these brushes'}.</span>}</span><Button onClick={onClose}>Cancel</Button><Button kind="primary" disabled={!ok} onClick={() => { doHollow(ed, out === 'in' ? w : -w); onClose(); }}>Hollow</Button></>}><div className="rows">
     <Row label="Wall thickness" htmlFor="h-w"><Num id="h-w" autoFocus min={1} value={w} onCommit={set} /></Row><Row label="Walls go" htmlFor="h-d"><Select id="h-d" value={out} options={[['in', 'Inside the brush'], ['out', 'Outside the brush']]} onChange={setOut} /></Row></div></Dialog>;
 }
 /** Finds and swaps materials, or text in entities. */
@@ -136,9 +143,9 @@ export function Replace({ ed, onClose }: { ed: Editor; onClose(): void }) {
   const [a, setA] = useState(used[0] ?? ''), [b, setB] = useState(ed.prefs.material), [fa, setFa] = useState(''), [fb, setFb] = useState(''), [part, setPart] = useState(false), [where, setWhere] = useState<Where>('all'), [only, setOnly] = useState(ed.doc.selection.size > 0);
   const text = tab === 'text', scope = [...(only ? ed.doc.leaves() : ed.doc.objects.keys()), ...(only ? ed.doc.selectedEntities().map((e) => e.uid) : [])], objs = [...new Set(scope)].map((u) => ed.doc.objects.get(u)!).filter((o) => o && !ed.isLocked(o.uid));
   const ents = objs.filter((o): o is Entity => o.kind === 'entity'), models = tab === 'models', r = text ? replaceText(ents, { find: fa, to: fb, part }, where) : models ? (mb ? replaceModel(ents, { find: ma, to: mb, part }) : { objects: [], count: 0 }) : replaceMaterial(objs, { find: a, to: b, part }), n = r.count;
-  const go = () => { ed.doc.edit(text ? 'Replace text' : models ? 'Replace model' : 'Replace material', (t) => { for (const o of r.objects) t.set(o); }); ed.say(`Changed ${n} ${n === 1 ? 'place' : 'places'}.`, false, { name: 'Undo', run: () => ed.doc.undo() }); onClose(); };
+  const go = () => { ed.doc.edit(text ? 'Replace text' : models ? 'Replace model' : 'Replace texture', (t) => { for (const o of r.objects) t.set(o); }); ed.say(`Changed ${n} ${n === 1 ? 'place' : 'places'}.`, false, { name: 'Undo', run: () => ed.doc.undo() }); onClose(); };
   return <Dialog title="Replace" onClose={onClose} foot={<><span className="grow">{models && !mb ? '' : n === 1 ? '1 place' : `${n.toLocaleString()} places`}</span><Button onClick={onClose}>Cancel</Button><Button kind="primary" disabled={!n} onClick={go}>Replace</Button></>}>
-    <div className="tabs" role="tablist">{([['mats', 'Materials'], ['models', 'Models'], ['text', 'Entity text']] as const).map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{l}</button>)}</div><div className="rows">
+    <div className="tabs" role="tablist">{([['mats', 'Textures'], ['models', 'Models'], ['text', 'Entity text']] as const).map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{l}</button>)}</div><div className="rows">
     {text ? <><Row label="Find" htmlFor="r-c"><input id="r-c" autoFocus value={fa} onChange={(e) => setFa(e.target.value)} /></Row><Row label="Replace with" htmlFor="r-d"><input id="r-d" value={fb} onChange={(e) => setFb(e.target.value)} /></Row><Row label="Look in" htmlFor="r-w"><Select id="r-w" value={where} options={[['all', 'Properties and outputs'], ['keys', 'Properties'], ['outputs', 'Outputs']]} onChange={(v) => setWhere(v as Where)} /></Row></>
       : models ? <><Row label="Find" htmlFor="r-e"><Combo id="r-e" value={ma} options={() => mdls} onCommit={setMa} /></Row><Row label="Replace with" htmlFor="r-f"><Combo id="r-f" value={mb} options={() => match(ed.lib.models, '')} onCommit={setMb} /></Row></>
       : <><Row label="Find" htmlFor="r-a"><Combo id="r-a" value={a} options={() => used} onCommit={setA} /></Row><Row label="Replace with" htmlFor="r-b"><Combo id="r-b" value={b} options={() => match(ed.lib.materials, '')} onCommit={setB} /></Row></>}

@@ -5,6 +5,7 @@ import { relink, track } from '../core/carve';
 import { about, add, anglesToMat, compose, applyPoint, type Box, boxCenter, boxCorners, boxSize, cross, dist, dot, IDENT, len, type Mat, matToAngles, mul, norm, parseVec, rotation, scaling, snap, sub, tilted, translation, type Vec3, vecStr } from '../core/math';
 import { flatArea, middle, scaleAt, slide, turnAt } from '../core/texture';
 import { classOf, type Entity, keyOf, type Obj, type Side, type Solid, withKey } from '../core/model';
+import { misfit } from '../core/propuse';
 import { childrenOf } from '../core/family';
 import { buildMade, type Made, remember } from '../core/reshape';
 import { growFrom } from '../core/craft';
@@ -579,11 +580,11 @@ class EntityTool implements Tool {
   /** The model to give the next prop placed. */
   model = '';
   /** The sound to give the next ambient_generic placed. */
-  sound = '';
+  sound = ''; /** The particle effect the next info_particle_system plays. */ effect = '';
   /** The last stop placed, when placing a path or a rope. */
   private last = 0;
   constructor(private ed: Editor) {}
-  leave() { this.last = 0; this.model = this.sound = ''; }
+  leave() { this.last = 0; this.model = this.sound = this.effect = ''; }
   docChanged() { if (this.last && !this.ed.doc.objects.has(this.last)) this.last = 0; }
   /** The key that points to the next stop, for things made of a chain of points. */
   private get next(): string | null { const c = this.ed.prefs.entClass.toLowerCase(); return /^path_(track|corner)/.test(c) ? 'target' : c === 'move_rope' || c === 'keyframe_rope' ? 'NextKey' : null; }
@@ -610,19 +611,19 @@ class EntityTool implements Tool {
     return q.map((v) => Math.round(v * 100) / 100) as Vec3;
   }
   up(p: Pointer) {
-    const name = this.ed.prefs.entClass, cls = this.ed.lib.cls(name);
+    const want = this.ed.prefs.entClass, model = /^prop_/i.test(want) && this.model, fit = model ? fitting(this.ed, want, model) : null, name = fit?.use ?? want, cls = this.ed.lib.cls(name);
     if (isBrushClass(cls)) { this.ed.say(`${name} is made from brushes. Select some and choose Turn into entity.`, true); return; }
     if (name.toLowerCase() === 'info_overlay' && !p.vp.flat) { const o = this.ed.tools.overlay; this.ed.doc.select([]); this.ed.setTool('overlay'); o.down(p); o.up(p); return; }
     const at = this.spot(p);
     this.depth = at;
     if (this.next) { this.chain(name, at, this.next); return; }
-    const model = /^prop_/i.test(name) && this.model;
     let e = this.turned(model ? withKey(newEntity(defaultKeys(this.ed, name, at)), 'model', model) : newEntity(defaultKeys(this.ed, name, at)));
     if (this.sound && name.toLowerCase() === 'ambient_generic') e = withKey(e, 'message', this.sound);
+    if (this.effect && name.toLowerCase() === 'info_particle_system') e = withKey(withKey(e, 'effect_name', this.effect), 'start_active', '1');
     if (this.slope) { const n = this.slope, flat = withKey(e, 'angles', '0 0 0'), by = foot(this.ed, flat, 2, true) ?? 0; e = withKey(withKey(e, 'angles', vecStr(matToAngles(compose(tilted(n), anglesToMat(anglesOf(e)))))), 'origin', vecStr(add(at, mul(n, by)).map((v) => Math.round(v * 100) / 100) as Vec3)); }
     const on = this.side, by = on && foot(this.ed, e, on.ax, on.up); if (by) e = withKey(e, 'origin', vecStr(at.map((v, i) => (i === on.ax ? Math.round((v + (on.up ? by : -by)) * 100) / 100 : v)) as Vec3));
-    this.ed.doc.edit('Place ' + name, (t) => { t.sel = new Set([t.add(e).uid]); });
-    const q = this.ed.prefs.place, l = [name, ...q.recent.filter((x) => x !== name)].slice(0, 8); this.ed.set('place', { ...q, recent: l, yaw: q.random ? Math.floor(Math.random() * 24) * 15 : q.yaw });
+    this.ed.doc.edit('Place ' + name, (t) => { t.sel = new Set([t.add(e).uid]); }); if (fit) this.ed.say(`Placed as ${name}, because ${fit.why}.`);
+    const q = this.ed.prefs.place, l = [want, ...q.recent.filter((x) => x !== want)].slice(0, 8); this.ed.set('place', { ...q, recent: l, yaw: q.random ? Math.floor(Math.random() * 24) * 15 : q.yaw });
     if (!p.shift && !q.keep) this.ed.setTool('select');
   }
   private turned(e: Entity): Entity { const a = keyOf(e, 'angles'), y = this.ed.prefs.place.yaw; if (a === undefined || !y) return e; const v = parseVec(a) ?? [0, 0, 0]; return withKey(e, 'angles', `${v[0]} ${(v[1] + y) % 360} ${v[2]}`); }
@@ -653,6 +654,8 @@ export function changeClass(ed: Editor, e: Entity, name: string): Entity {
   if (has.size) for (const [key, value] of e.keys) { const k = key.toLowerCase(); if (k !== 'classname' && !has.has(k) && was.get(k) === value) n = withKey(n, key, undefined); }
   for (const [k, v] of next) if (keyOf(n, k) === undefined) n = withKey(n, k, v); return n;
 }
+/** The class to use when the game would remove a model from the one that was asked for. */
+export const fitting = (ed: Editor, cls: string, model: string) => { const m = ed.lib.model(model)?.made, f = m && misfit(cls, m); return f && ed.lib.cls(f.use) ? f : null; };
 /** Keys a new entity starts with: the FGD's non-empty defaults. */
 export function defaultKeys(ed: Editor, name: string, at?: Vec3): [string, string][] {
   const keys: [string, string][] = [['classname', name]];
@@ -671,7 +674,8 @@ export class FaceTool implements Tool {
   private work: { mode: 'slide' | 'scale' | 'turn'; n: Vec3; at: Vec3; c: Vec3; base: Solid[]; next: Solid[] | null; text: string; from: Pointer } | null = null;
   constructor(private ed: Editor) { this.auto = new AutoTexture(ed); }
   enter() { const f: FaceRef[] = []; if (this.mode === 'auto') { this.ed.doc.select([]); return; } for (const s of this.ed.doc.selectedSolids()) s.sides.forEach((_, i) => f.push({ uid: s.uid, side: i })); this.faces = f; this.ed.doc.select([]); }
-  leave() { this.faces = []; this.ed.doc.setPreview(null); this.push = null; this.work = null; this.auto.leave(); }
+  /** The faces that were picked when the tool was put away. */ left: FaceRef[] = [];
+  leave() { this.left = this.faces; this.faces = []; this.ed.doc.setPreview(null); this.push = null; this.work = null; this.auto.leave(); }
   docChanged() { this.faces = this.faces.filter((f) => { const o = this.ed.doc.objects.get(f.uid); return o?.kind === 'solid' && f.side < o.sides.length; }); }
   sides(): { solid: Solid; i: number; side: Side }[] { return this.faces.map((f) => { const solid = this.ed.doc.objects.get(f.uid) as Solid; return { solid, i: f.side, side: solid.sides[f.side] }; }); }
   /** Changes every selected face. */
@@ -736,7 +740,7 @@ export class FaceTool implements Tool {
     const h = this.ed.pickFree(p);
     if (!h || this.mode === 'auto') { this.ed.setTool('select'); return; }
     const ref = { uid: h.uid, side: h.face! }, src = this.faces.length === 1 ? this.sides()[0]?.side : null, mat = this.ed.prefs.material;
-    this.edit('Apply material', (s) => src && src !== s && src.material.toLowerCase() === mat.toLowerCase() ? wrapFrom(src, { ...s, material: mat }) : { ...s, material: mat }, undefined, [ref]);
+    this.edit('Apply texture', (s) => src && src !== s && src.material.toLowerCase() === mat.toLowerCase() ? wrapFrom(src, { ...s, material: mat }) : { ...s, material: mat }, undefined, [ref]);
     this.ed.useMaterial(mat);
     this.faces = [ref];
   }
@@ -1043,7 +1047,18 @@ class SculptTool implements Tool {
   private get o() { return this.ed.prefs.sculpt; }
   /** The way the ground faced when this stroke began, so that a long pull does not grow into a balloon. */ private lean = new Map<string, Vec3[]>();
   private stop() { clearInterval(this.timer); this.timer = 0; }
-  enter() { if (this.o.mode !== 'new' && !this.o.make && !this.any()) this.ed.set('sculpt', { ...this.o, mode: 'new' }); }
+  /** Faces picked with the Texture tool, or the pieces shaped last. They count until something else is selected. */
+  private kept: FaceRef[] = []; private sel = ''; private get now() { return [...this.ed.doc.selection].join(); } /** The faces came along from the Texture tool. */ brought = false;
+  /** The faces that changes to whole pieces go to. Of a selected brush that is its terrain, or its top if it has none. */
+  picks(): FaceRef[] {
+    const d = this.ed.doc, k = this.sel === this.now ? this.kept.filter((f) => { const o = d.objects.get(f.uid); return o?.kind === 'solid' && f.side < o.sides.length; }) : []; if (k.length) return k;
+    return d.selectedSolids().flatMap((s) => this.ofBrush(s));
+  }
+  private ofBrush(s: Solid): FaceRef[] { const land = s.sides.flatMap((x, side) => (x.disp ? [{ uid: s.uid, side }] : [])); if (land.length) return land; const n = geoOf(s).planes.map((q) => q.n[2]), side = n.indexOf(Math.max(...n)); return side < 0 ? [] : [{ uid: s.uid, side }]; }
+  /** A brush that comes with every face picked counts as the brush itself. */
+  private bring(l: FaceRef[]): FaceRef[] { return [...new Set(l.map((f) => f.uid))].flatMap((u) => { const s = this.ed.doc.objects.get(u) as Solid, own = l.filter((f) => f.uid === u); return own.length === s.sides.length ? this.ofBrush(s) : own; }); }
+  private keep(l: Iterable<Solid>) { this.kept = [...l].flatMap((s) => s.sides.flatMap((x, side) => (x.disp ? [{ uid: s.uid, side }] : []))); this.sel = this.now; this.ed.notify(); }
+  enter() { const f = this.bring(this.ed.tools.face.left); this.kept = f; this.brought = f.length > 0; this.sel = this.now; if (this.o.mode !== 'new' && !this.o.make && !this.any()) this.ed.set('sculpt', { ...this.o, mode: 'new' }); }
   leave() { this.stop(); this.work = null; this.rect = null; this.at = null; this.ed.doc.setPreview(null); }
   private any() { for (const o of this.ed.doc.objects.values()) if (o.kind === 'solid' && o.sides.some((s) => s.disp)) return true; return false; }
   /** A face that could become terrain: four sides, part of the world, not an editor surface. */
@@ -1135,6 +1150,7 @@ class SculptTool implements Tool {
     const tap = this.tap; this.tap = null; this.stop(); if (tap && this.work && !tap.moved && performance.now() - tap.t < 300) this.settle(tap.h);
     const w = this.work, r = this.rect; this.work = null; this.rect = null;
     if (r) this.make(r.a, r.b); else if (w?.size) this.ed.doc.edit('Shape terrain', (t) => w.forEach((s) => t.set(s)));
+    if (w?.size && !this.ed.doc.selection.size) this.keep(w.values());
   }
   private make(a: Vec3, b: Vec3) {
     const ed = this.ed, l = ground(a, b, a[2] + 16, /^tools[\\/]/i.test(ed.prefs.material) ? 'dev/dev_measuregeneric01b' : ed.prefs.material, ed.prefs.texScale);

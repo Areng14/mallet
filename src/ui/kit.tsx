@@ -57,7 +57,7 @@ export function Combo({ value, options, onCommit, mixed, starred, ...p }: { valu
 const viewOf = (e: Element | null) => e?.ownerDocument.defaultView ?? window;
 function place(r: DOMRect, h: number, { innerHeight, innerWidth }: Window): CSSProperties { const up = r.bottom + h + 8 > innerHeight && r.top > h; return { position: 'fixed', ...(r.left + 420 > innerWidth ? { right: innerWidth - r.right } : { left: r.left }), minWidth: r.width, maxWidth: 420, maxHeight: h, ...(up ? { bottom: innerHeight - r.top + 4 } : { top: r.bottom + 4 }) }; }
 
-export interface Item { name: string; keys?: string; on?: boolean; off?: boolean; danger?: boolean; run(): void }
+export interface Item { name: string; keys?: string; on?: boolean; off?: boolean; danger?: boolean; /** The menu stays open, so more can be ticked. */ stay?: boolean; /** Shown when the pointer rests on it. */ tip?: string; run(): void }
 function MenuList({ items, close, style, home, back }: { items: (Item | null)[]; close(): void; style: CSSProperties; home: Element; back?: HTMLElement | null }) {
   const list = useRef<HTMLDivElement>(null), checks = items.some((i) => i?.on !== undefined), w = viewOf(home);
   useLayoutEffect(() => {
@@ -75,7 +75,7 @@ function MenuList({ items, close, style, home, back }: { items: (Item | null)[];
     e.preventDefault(); e.stopPropagation();
   };
   return createPortal(<div className="menu" role="menu" ref={list} onKeyDown={key} onContextMenu={(e) => e.preventDefault()} style={{ position: 'fixed', ...style }}>
-    {items.map((x, i) => x ? <button key={i} type="button" role={x.on === undefined ? 'menuitem' : 'menuitemcheckbox'} aria-checked={x.on} disabled={x.off} className={x.danger ? 'bad' : ''} onClick={() => { close(); x.run(); }}>
+    {items.map((x, i) => x ? <button key={i} type="button" role={x.on === undefined ? 'menuitem' : 'menuitemcheckbox'} aria-checked={x.on} disabled={x.off} title={x.tip} className={x.danger ? 'bad' : ''} onClick={() => { if (!x.stay) close(); x.run(); }}>
       {checks && <span className="tick">{x.on && <Check size={14} />}</span>}<span className="grow">{x.name}</span>{x.keys && <kbd>{x.keys}</kbd>}</button> : <hr key={i} />)}</div>, /* Nothing outside an open dialog can be clicked. */ home.closest('dialog') ?? w.document.body);
 }
 /** A button that opens a menu. Arrow keys, Enter and Escape work. */
@@ -88,7 +88,7 @@ export function MenuButton({ children, items, align = 'left', beside, onHoverSwi
 }
 /** A menu at the pointer, for right clicks. */
 export const ContextMenu = ({ x, y, items, close, home = document.body }: { x: number; y: number; items: (Item | null)[]; close(): void; home?: Element }) => <MenuList items={items} close={close} home={home} style={{ left: x, top: y }} />;
-export function Dialog({ title, children, onClose, wide, foot, modal = true }: { title: string; children: ReactNode; onClose(): void; wide?: 'wide' | 'huge'; foot?: ReactNode; modal?: boolean }) {
+export function Dialog({ title, children, onClose, wide, foot, modal = true }: { title: string; children: ReactNode; onClose(): void; wide?: 'wide' | 'huge' | 'live'; foot?: ReactNode; modal?: boolean }) {
   const d = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => { const el = d.current!; el.showModal();
     // The browser would focus Close; the first field or the main button is more useful.
@@ -106,6 +106,8 @@ export function VList({ count, row, render, className = '', focus }: { count: nu
   for (let i = a; i < z; i++) out.push(<div key={i} style={{ position: 'absolute', top: i * row, left: 0, right: 0, height: row }}>{render(i)}</div>);
   return <div ref={box} className={`vlist ${className}`} onScroll={(e) => setTop(e.currentTarget.scrollTop)}><div style={{ height: count * row, position: 'relative' }}>{out}</div></div>;
 }
+/** Three numbers in a row, each with its letter in front. */
+export const Axes = ({ children }: { children: [ReactNode, ReactNode, ReactNode] }) => <>{children.map((x, i) => <span key={i} className="axis"><span aria-hidden>{'XYZ'[i]}</span>{x}</span>)}</>;
 export const Row = ({ label, tip, children, htmlFor }: { label: string; tip?: string; children: ReactNode; htmlFor?: string }) => <div className="row"><label htmlFor={htmlFor} title={tip}>{label}</label><div className="ctl">{children}</div></div>;
 export function match(list: string[], q: string, max = Infinity): string[] {
   // A word with ! in front leaves out what holds it.

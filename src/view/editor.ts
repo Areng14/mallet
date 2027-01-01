@@ -17,6 +17,7 @@ import { Ground } from './ground';
 import { LuxGrid } from './luxgrid';
 import { readLeak, readPortals } from '../core/portals';
 import { classOf, type Entity, isTool, keyOf, type Solid, type Visgroup, WORLD } from '../core/model';
+import { paints } from '../core/paintmap';
 import type { Shape, ShapeOpts } from '../core/shapes';
 import { geoOf, raySolid } from '../core/solid';
 import { blankMeta, writeVMF } from '../core/vmf';
@@ -32,9 +33,10 @@ import { Pond, WATER } from './water';
 import { type Exposure, Film, HDR } from './film';
 import { Tone } from './tone';
 import { LIGHT, Lighting } from './lights';
-import { surface, GHOST, Library, SHADE } from './library';
+import { surface, GHOST, Library, SHADE, WIND } from './library';
 import { inGame, LAYER_EDIT, MapScene } from './scene';
 import { Mirrors } from './mirrors';
+import { Monitors } from './monitors';
 import type { Tool, TerrainMode, ToolId, Tools } from './tools';
 import type { BarrierPrefs } from './barriertool';
 import { Ghost } from './ghost';
@@ -52,10 +54,10 @@ import { type ViewKind, Viewport } from './viewport';
 import { DRAWN, drawAt, type Quality } from './quality';
 
 export type Layout = 'single' | 'split' | 'four';
-export type Preview = 'effects' | 'gel' | 'launch' | 'sky' | 'motion' | 'props' | 'fog';
+export type Preview = 'effects' | 'gel' | 'launch' | 'sky' | 'motion' | 'props' | 'fog' | 'flicker' | 'start' | 'screens' | 'drops';
 /** The pages of Mallet's windows. Things move while one of them is in front. */
 export const PAGES = new Set<Document>();
-export const PREVIEWS: [Preview, string][] = [['effects', 'Particles, ropes, sprites and beams'], ['gel', 'Gel'], ['launch', 'Launch paths'], ['sky', 'Skybox'], ['motion', 'Moving textures'], ['props', 'Prop animations'], ['fog', 'Fog']];
+export const PREVIEWS: [Preview, string][] = [['effects', 'Particles, ropes, sprites and beams'], ['gel', 'Gel'], ['launch', 'Launch paths'], ['sky', 'Skybox'], ['motion', 'Moving textures'], ['props', 'Prop animations'], ['fog', 'Fog'], ['flicker', 'Flickering lights'], ['screens', 'Camera pictures on monitors'], ['drops', 'Shadows of moving props'], ['start', 'Changes made when the map starts']];
 export type HideKind = 'tools' | 'triggers' | 'points' | 'brushEnts' | 'props' | 'world';
 export interface Hit { uid: number; t: number; point: Vec3; face?: number; normal: Vec3; /** The way raised ground faces right there. */ lean?: Vec3 }
 /** How the 3D view is drawn. */
@@ -66,14 +68,14 @@ export type SettingsPage = 'keys' | 'general' | 'camera' | 'editing' | 'view' | 
 export interface Prefs {
   /** Dragging a box in a flat view picks only what is fully inside it. */ boxIn: boolean; grid: number; snap: boolean; lock: boolean; scaleLock: boolean; /** Props grow by the same amount in every direction. */ keepShape: boolean; /** New round shapes get their corners on whole units. */ whole: boolean; groups: boolean; /** Moving something also moves what is attached to it. */ children: boolean; layout: Layout; version?: number; showGrid: boolean; /** The grid on the ground in the 3D view. */ grid3: boolean; /** Entity names in the flat views. */ names: boolean; /** Arrows and rings follow a single entity's own directions. */ local: boolean; showLinks: boolean; /** Ranges, cones and points around what is selected. */ helpers: boolean;
   previews: Record<Preview, boolean>; hide: HideKind[]; material: string; entClass: string; brushClass: string; shape: Shape; shapeOpts: ShapeOpts; theme: 'system' | 'light' | 'dark';
-  /** Seconds between recovery copies, 0 for none. */ backup: number; /** What opens with Mallet. */ start: 'empty' | 'last'; /** How big text and buttons are, 1 being normal. */ zoom: number; /** How many of a map's newest saves are kept. */ kept: number; /** New versions are downloaded, and put in place when Mallet closes. */ updates: boolean; look: { speed: number; invert: boolean; fov: number; /** Units the wheel moves the camera. */ wheel: number; /** How much faster Shift flies. */ boost: number; /** Flying starts gently. */ ease: boolean };
+  /** Seconds between recovery copies, 0 for none. */ backup: number; /** How loud sounds are, from 0 to 1. */ volume: number; /** How far the 3D view draws, in units. 0 is no limit. */ far: number; /** What opens with Mallet. */ start: 'empty' | 'tabs' | 'last'; /** How big text and buttons are, 1 being normal. */ zoom: number; /** How many of a map's newest saves are kept. */ kept: number; /** New versions are downloaded, and put in place when Mallet closes. */ updates: boolean; look: { speed: number; invert: boolean; fov: number; /** Units the wheel moves the camera. */ wheel: number; /** How much faster Shift flies. */ boost: number; /** Flying starts gently. */ ease: boolean };
   /** Degrees between the stops when turning with snap on. */ turn: number; /** How well the 3D view is drawn. */ quality: Quality; /** How strong the lines of flat views are. */ gridInk: 'faint' | 'normal' | 'strong';
   /** Whether the map around an open instance shows. */ around: boolean;
   recentMats: string[]; speed: number; split: { x: number; y: number; two: number }; side: number; /** The prefabs along the bottom. */ tray: { open: boolean; high: number }; barrier: BarrierPrefs; shade: Shade; props: boolean; room: { on: boolean; wall: number }; place: { yaw: number; random: boolean; keep: boolean; /** Things placed tilt with the surface they land on. */ lean: boolean; recent: string[] }; /** How copies follow a path. */ along: Omit<Along, 'every'>; /** How the Curve tool bends things. */ bend: Bend; /** Whether notes are drawn in the views. */ showNotes: boolean; /** The picture behind a flat view, for each map. */ traces: Record<string, Trace>; /** The map's directions and the camera's place in the corner of 3D views. */ marker: boolean; /** The user accepted the Workshop agreement. */ terms: boolean; /** The toolbar's buttons in order, or null for the usual ones. */ rail: string[] | null; overlay: { material: string; tile: boolean; recent: string[]; decal?: boolean }; sculpt: { mode: TerrainMode; radius: number; strength: number; sew: boolean; make: boolean; /** Which way Pull and Push go. */ way: 'face' | 'x' | 'y' | 'z'; /** Works at full strength right up to the rim. */ hard: boolean; /** The height Flatten goes to, or null for where the stroke starts. */ to: number | null; /** Only touches what is selected. */ only: boolean }; hotspots: Record<string, Rect[]>; sprinkle: { models: string[]; radius: number; gap: number; turn: boolean; lean: boolean }; mix: { set: string[]; cut: boolean }; /** Starred in the browsers, so they come first. */ fav: Record<FavKind, string[]>; compile: CompilePrefs; /** Compile setups the user saved. */ presets: Preset[]; texScale: number; /** Lightmap scale of new brushes. */ lightScale: number; /** Shortcuts the user changed, by command. Empty means none. */ keys: Record<string, string>; /** How big pictures are in the material browser. */ tiles: 's' | 'm' | 'l'; panel: 'files' | 'outline' | 'links' | 'problems' | 'history';
 }
 export const DEFAULTS: Prefs = {
-  boxIn: false, grid: 16, snap: true, lock: true, scaleLock: false, keepShape: true, whole: false, groups: true, children: true, layout: 'four', version: 5, showGrid: true, grid3: false, names: false, marker: false, terms: false, local: false, showLinks: true, helpers: true, previews: { effects: true, gel: true, launch: true, sky: true, motion: true, props: true, fog: true }, hide: [], material: 'dev/dev_measuregeneric01b', entClass: 'info_player_start', brushClass: 'func_detail',
-  shape: 'box', shapeOpts: { sides: 8, wall: 16, arc: 180, steps: 8, facing: 0, from: 0, rise: 0 }, theme: 'system', backup: 15, start: 'empty', zoom: 1, kept: 20, updates: true, turn: 15, quality: 'high', gridInk: 'normal', look: { speed: 1, invert: false, fov: 75, wheel: 96, boost: 2.5, ease: true }, recentMats: [], speed: 300, split: { x: 0.5, y: 0.5, two: 0.58 }, side: 0, tray: { open: false, high: 208 }, barrier: { kind: 'fizzler', rows: 1, flat: false }, shade: 'lit', props: true, room: { on: false, wall: 16 }, place: { yaw: 0, random: false, keep: false, lean: false, recent: [] }, along: { curve: true, facing: 'turn', fit: false }, bend: { pieces: 0, repeat: false, upright: true }, traces: {}, showNotes: true, rail: null, overlay: { material: '', tile: false, recent: [] }, sculpt: { mode: 'raise', radius: 128, strength: 6, sew: true, make: true, way: 'face', hard: false, to: null, only: false }, hotspots: {}, around: true, sprinkle: { models: [], radius: 128, gap: 64, turn: true, lean: false }, mix: { set: [], cut: true }, fav: { mats: [], models: [], classes: [] },
+  boxIn: false, grid: 16, snap: true, lock: true, scaleLock: false, keepShape: true, whole: false, groups: true, children: true, layout: 'four', version: 5, showGrid: true, grid3: false, names: false, marker: false, terms: false, local: false, showLinks: true, helpers: true, previews: { effects: true, gel: true, launch: true, sky: true, motion: true, props: true, fog: true, flicker: true, start: true, screens: true, drops: true }, hide: [], material: 'dev/dev_measuregeneric01b', entClass: 'info_player_start', brushClass: 'func_detail',
+  shape: 'box', shapeOpts: { sides: 8, wall: 16, arc: 180, steps: 8, facing: 0, from: 0, rise: 0 }, theme: 'system', volume: 1, far: 0, backup: 15, start: 'empty', zoom: 1, kept: 20, updates: true, turn: 15, quality: 'high', gridInk: 'normal', look: { speed: 1, invert: false, fov: 75, wheel: 96, boost: 2.5, ease: true }, recentMats: [], speed: 300, split: { x: 0.5, y: 0.5, two: 0.58 }, side: 0, tray: { open: false, high: 208 }, barrier: { kind: 'fizzler', rows: 1, flat: false }, shade: 'lit', props: true, room: { on: false, wall: 16 }, place: { yaw: 0, random: false, keep: false, lean: false, recent: [] }, along: { curve: true, facing: 'turn', fit: false }, bend: { pieces: 0, repeat: false, upright: true }, traces: {}, showNotes: true, rail: null, overlay: { material: '', tile: false, recent: [] }, sculpt: { mode: 'raise', radius: 128, strength: 6, sew: true, make: true, way: 'face', hard: false, to: null, only: false }, hotspots: {}, around: true, sprinkle: { models: [], radius: 128, gap: 64, turn: true, lean: false }, mix: { set: [], cut: true }, fav: { mats: [], models: [], classes: [] },
   compile: { vis: 'fast', light: 'fast', hdr: true, run: true, onlyEnts: false }, presets: [], texScale: 0.25, lightScale: 16, keys: {}, tiles: 'm', panel: 'outline',
 };
 export interface Pointer { vp: Viewport; x: number; y: number; shift: boolean; ctrl: boolean; alt: boolean }
@@ -122,7 +124,7 @@ export class Editor {
   /** What the graph was opened for, when it was opened from an entity rather than for the whole map. */
   graphOf: number[] | null = null;
   showGraph(on: boolean, of?: number[]) { this.graph = on; if (of) this.graphOf = [...of]; this.notify(); if (on) window.api.showPane('graph', true, true); }
-  get propsShown() { return this.prefs.props && ((this.tool.id === 'face' && this.tools.face.mode !== 'auto') || this.doc.selection.size > 0 || this.mapProps); }
+  get propsShown() { return this.prefs.props && ((this.tool.id === 'face' && this.tools.face.mode !== 'auto') || this.doc.selection.size > 0 || this.mapProps || (this.tool.id === 'sculpt' && this.tools.sculpt.brought)); }
   showProps(on: boolean) {
     const empty = !this.doc.selection.size && this.tool.id !== 'face';
     this.mapProps = on && empty;
@@ -147,7 +149,7 @@ export class Editor {
     this.tools = makeTools(this); this.tool = this.tools.select;
     this.lib.onSound = () => this.notify();
     this.lib.onStop = () => this.notify();
-    this.lib.onReady = (k, n) => { if (k === 'instance') { clearTimeout(this.checkTimer); this.checkTimer = window.setTimeout(() => this.check(), 500); } this.scene.onReady(k, n); this.around?.ghost.scene.onReady(k, n); this.tools.prefab.ghost?.scene.onReady(k, n); this.tools.path.ghost?.scene.onReady(k, n); this.tools.barrier.ghost?.scene.onReady(k, n); this.redraw(); };
+    this.lib.onReady = (k, n) => { if (k === 'instance' || k === 'model') { clearTimeout(this.checkTimer); this.checkTimer = window.setTimeout(() => this.check(), 500); } this.scene.onReady(k, n); this.around?.ghost.scene.onReady(k, n); this.tools.prefab.ghost?.scene.onReady(k, n); this.tools.path.ghost?.scene.onReady(k, n); this.tools.barrier.ghost?.scene.onReady(k, n); this.redraw(); };
     this.scene.visible = (u) => this.isVisible(u); this.particles.onReady = () => this.redraw();
     this.attach(this.doc);
   }
@@ -159,12 +161,19 @@ export class Editor {
   // ---- document
   private attach(d: Doc) {
     this.unDoc();
-    this.doc = d; this.mapProps = false;
+    this.doc = d; this.mapProps = false; this.sels = []; this.selNow = [...d.selection];
     const off = d.on((e) => this.onDoc(e));
     this.unDoc = off;
     this.scene.mapPath = this.path; this.bounce.clear(); this.film.reset(); this.tone.reset(); this.scene.setDoc(d);
   }
+  /** What was selected before, the newest last, and what is selected now. */
+  private sels: number[][] = []; private selNow: number[] = [];
+  /** Whether there is an earlier selection that still has something in it. */
+  get hadSelection() { return this.sels.some((l) => l.some((u) => this.doc.objects.has(u))); }
+  /** Selects what was selected before. */
+  lastSelection() { while (this.sels.length) { const l = this.sels.pop()!.filter((u) => this.doc.objects.has(u)); if (!l.length) continue; this.selNow = l; this.doc.select(l); return; } }
   private onDoc(e: DocEvent) {
+    if (e.selection) { const now = [...this.doc.selection]; if (now.length !== this.selNow.length || now.some((u, i) => u !== this.selNow[i])) { if (this.selNow.length) this.sels = [...this.sels.slice(-49), this.selNow]; this.selNow = now; } }
     this.scene.onDoc(e);
     this.tool.docChanged?.();
     this.redraw(); this.notify(); this.title();
@@ -175,7 +184,7 @@ export class Editor {
   get fileName() { return this.path ? this.path.split(/[\\/]/).pop()! : 'Untitled'; }
   title() { window.api.setTitle(`${this.doc.dirty ? '*' : ''}${this.fileName} - Mallet`, this.doc.dirty); }
   check() {
-    this.problems = findProblems(this.doc, { fgd: this.lib.fgd, hasMaterial: (n) => this.lib.hasMaterial(n), hasModel: (n) => this.lib.hasModel(n), missingInstance: (f) => this.lib.instance(this.path, f) === null });
+    this.problems = findProblems(this.doc, { fgd: this.lib.fgd, hasMaterial: (n) => this.lib.hasMaterial(n), hasModel: (n) => this.lib.hasModel(n), missingInstance: (f) => this.lib.instance(this.path, f) === null, paintsInside: (f) => !!f && !!this.lib.instance(this.path, f)?.objects.some(paints), madeFor: (m) => this.lib.model(m)?.made });
     this.limits = limitsOf(this.doc.objects.values(), (f) => this.lib.instance(this.path, f), this.strata);
     for (const l of this.limits) if (part(l) >= 0.9) this.problems.unshift({ level: part(l) > 1 ? 'error' : 'warning', text: `${part(l) > 1 ? 'Over' : 'Close to'} the limit for ${l.name.toLowerCase()}: ${l.used.toLocaleString()} of ${l.max.toLocaleString()}.`, uids: [] });
     try { this.problems = [...this.project.problems(), ...this.problems].sort((a, b) => +(b.level === 'error') - +(a.level === 'error')); } catch (e) { console.error('Scripts were not checked', e); }
@@ -232,7 +241,7 @@ export class Editor {
     this.sheet = s; this.scene.setLeak(s.leak); this.scene.setDrag(null); this.lib.forgetInstances(); this.attach(s.doc);
     if (s.eyes.length) this.views.forEach((v, i) => Object.assign(v, s.eyes[i])); else { if (s.doc.repairs.length) this.say(s.doc.repairs.join(' '), true); this.firstView(); }
     if (s.trail.length) void this.showAround();
-    this.check(); this.title(); this.redraw(); this.notify();
+    this.check(); this.title(); this.redraw(); this.notify(); this.keepTabs();
   }
   /** Shows an open map, in place of a script if one was in front. */
   go(s: Sheet) { return this.next(async () => { if (!this.sheets.includes(s)) return; if (s === this.sheet) this.project.leave(); else await this.enter(s); }); }
@@ -243,7 +252,7 @@ export class Editor {
       if (s === this.sheet) await this.enter(this.sheets[i + 1] ?? this.sheets[i - 1] ?? this.blank());
       this.sheets = this.sheets.filter((x) => x !== s); await window.api.dropRecovery(s.recoverId).catch(() => {});
       if (s.root && !this.sheets.some((x) => x.root === s.root)) this.project.forget(s.root);
-      this.notify();
+      this.notify(); this.keepTabs();
     });
   }
   /** The map open from this file, if it is. */
@@ -349,7 +358,7 @@ export class Editor {
     // Version 4 hid the tool textures without being asked to.
     if (this.prefs.version === 4) { this.prefs.hide = this.prefs.hide.filter((h) => h !== 'tools'); this.prefs.version = 5; }
     this.prefs.sculpt = { ...DEFAULTS.sculpt, ...this.prefs.sculpt }; this.prefs.sprinkle = { ...DEFAULTS.sprinkle, ...this.prefs.sprinkle }; this.prefs.mix = { ...DEFAULTS.mix, ...this.prefs.mix }; this.prefs.fav = { ...DEFAULTS.fav, ...this.prefs.fav };
-    this.prefs.look = { ...DEFAULTS.look, ...this.prefs.look }; Viewport.fov = this.prefs.look.fov; drawAt(this.prefs.quality); if (this.prefs.zoom !== 1) window.api.setZoom(this.prefs.zoom);
+    this.prefs.look = { ...DEFAULTS.look, ...this.prefs.look }; Viewport.fov = this.prefs.look.fov; Viewport.far = this.prefs.far || 60000; this.lib.audio.volume(this.prefs.volume); drawAt(this.prefs.quality); if (this.prefs.zoom !== 1) window.api.setZoom(this.prefs.zoom);
     this.prefs.previews = { ...DEFAULTS.previews, ...this.prefs.previews };
     this.prefs.split = { ...DEFAULTS.split, ...this.prefs.split };
     this.prefs.shapeOpts = { ...DEFAULTS.shapeOpts, ...this.prefs.shapeOpts };
@@ -357,12 +366,16 @@ export class Editor {
     if (this.settings.game) await this.openGame(this.settings.game);
   }
   saveSettings() { clearTimeout(this.prefTimer); this.prefTimer = window.setTimeout(() => void window.api.saveSettings({ ...this.settings, prefs: this.prefs }), 300); }
+  /** Remembers which maps are open, for the next start. */
+  private keepTabs() { const l = this.sheets.filter((s) => s.path && s !== this.sheet).map((s) => s.path!); if (this.sheet.path) l.push(this.sheet.path); if (l.join('|') !== (this.settings.tabs ?? []).join('|')) { this.settings.tabs = l; this.saveSettings(); } }
   set<K extends keyof Prefs>(k: K, v: Prefs[K]) {
     this.prefs = { ...this.prefs, [k]: v };
     if (k === 'hide') this.scene.rebuildAll();
     if (k === 'layout') this.layout();
     if (k === 'shade') for (const x of this.views) x.shade = null;
     if (k === 'look') Viewport.fov = this.prefs.look.fov;
+    if (k === 'far') Viewport.far = this.prefs.far || 60000;
+    if (k === 'volume') this.lib.audio.volume(this.prefs.volume);
     if (k === 'zoom') window.api.setZoom(this.prefs.zoom);
     if (k === 'quality') { drawAt(this.prefs.quality); this.lampAt = ''; this.resize(); }
     if (k === 'backup') { clearTimeout(this.saveTimer); this.saveTimer = this.prefs.backup && this.doc.dirty ? window.setTimeout(() => { this.saveTimer = 0; void this.autosave(); }, this.prefs.backup * 1000) : 0; }
@@ -431,7 +444,8 @@ export class Editor {
   /** The selected catapults, push triggers and paint sprayers, which can play in the 3D view. */
   get plays() {
     const throws = this.launch.picked(), sprays = this.doc.selectedEntities().filter((e) => /^info_paint_sprayer$/i.test(keyOf(e, 'classname') ?? '')); if (!throws.length && !sprays.length) return null;
-    return { on: this.launch.playing(throws) || sprays.some((e) => this.effects.going.has(e.uid)), seen: this.shown.some((v) => !v.flat && this.shadeOf(v) !== 'wire'), throws, sprays };
+    const p = this.prefs.previews;
+    return { on: (p.launch && this.launch.playing(throws)) || (p.gel && sprays.some((e) => this.effects.going.has(e.uid))), seen: this.shown.some((v) => !v.flat && this.shadeOf(v) !== 'wire'), throws, sprays };
   }
   play(on: boolean) {
     const l = this.plays; if (!l) return; const p = this.prefs.previews; if (on && ((l.throws.length && !p.launch) || (l.sprays.length && !p.gel))) this.set('previews', { ...p, launch: p.launch || l.throws.length > 0, gel: p.gel || l.sprays.length > 0 });
@@ -511,21 +525,23 @@ export class Editor {
     const own = this.inset = { v, out, still }; this.scene.calm = true; this.film.reset(); this.redraw();
     return () => { still.remove(); if (this.inset !== own) return; this.inset = null; this.scene.calm = false; this.film.reset(); this.redraw(); };
   }
+  /** The computer is set to show less movement, so lights do not flicker. */
+  private calmMotion = matchMedia('(prefers-reduced-motion: reduce)');
   private frame = (now: number) => {
     const dt = Math.min(0.1, (now - this.last) / 1000);
     this.last = now;
     if (this.nav?.kind === 'look' || this.flying || this.walking) this.fly(dt);
     if (this.falling.on) this.falling.tick(dt);
     // Moving textures: up to 30 times a second, less when a map is slow to draw, and never in the background.
-    if (this.gl && this.drawn.some((v) => !v.flat && this.shadeOf(v) !== 'wire') && now - this.motionAt > this.motionGap && (document.hasFocus() || [...PAGES].some((d) => d.hasFocus())) && this.drawn.some((v) => !v.flat)) { this.motionAt = now; const a = this.prefs.previews.motion && this.lib.tick(now / 1000), q = this.lib.playAll(this.scene.animated(), now / 1000, this.prefs.previews.props), b = (this.particles.carry((u) => this.scene.rides(u), (u) => this.scene.ride(u)), this.particles).tick(now / 1000, this.drawn.find((v) => !v.flat)!.eye); if (a || b || q || (this.effects.moving && this.prefs.previews.effects && this.prefs.previews.motion) || this.effects.gel.moving || this.launch.moving) this.dirty = true; }
+    if (this.gl && this.drawn.some((v) => !v.flat && this.shadeOf(v) !== 'wire') && now - this.motionAt > this.motionGap && (document.hasFocus() || [...PAGES].some((d) => d.hasFocus())) && this.drawn.some((v) => !v.flat)) { this.motionAt = now; const a = this.prefs.previews.motion && this.lib.tick(now / 1000), q = this.lib.playAll(this.scene.animated(), now / 1000, this.prefs.previews.props), b = (this.particles.carry((u) => this.scene.rides(u), (u) => this.scene.ride(u)), this.particles).tick(now / 1000, this.drawn.find((v) => !v.flat)!.eye); if (q) this.poses++; if (a || b || q || (this.effects.moving && this.prefs.previews.effects && this.prefs.previews.motion) || this.effects.gel.moving || this.launch.moving) this.dirty = true; if (this.lighting.flicker(this.prefs.previews.flicker && !this.calmMotion.matches ? now / 1000 : null) && this.drawn.some((v) => this.isLit(v))) this.dirty = true; }
     if (this.dirty && this.gl) {
       this.dirty = false;
       const t0 = performance.now();
-      try { if (this.scene.update()) this.lighting.touched(); this.effects.update(this.doc, this.prefs.previews.effects); this.effects.gelNow(this.doc, this.prefs.previews.gel); this.launch.update(this.prefs.previews.launch); this.launch.carry(); this.scene.carry(); this.effects.carry(); this.playParticles(); this.overlays.update(this.doc); this.overlays.show(this.tools.overlay.ghost = this.tools.overlay.aim(), this.doc); const more = this.light(now); this.draw(); this.motionGap = Math.max(33, (performance.now() - t0) * 4); if (more) this.dirty = true; } catch (e) { console.error(e); }
+      try { this.scene.early = this.prefs.previews.start; if (this.scene.update()) this.lighting.touched(); { const w = this.scene.air().wind; WIND.value.x = w[0]; WIND.value.y = w[1]; } this.effects.update(this.doc, this.prefs.previews.effects); this.effects.gelNow(this.doc, this.prefs.previews.gel); this.launch.update(this.prefs.previews.launch); this.launch.carry(); this.scene.carry(); this.effects.carry(); this.playParticles(); this.overlays.update(this.doc); this.overlays.show(this.tools.overlay.ghost = this.tools.overlay.aim(), this.doc); const more = this.light(now); this.draw(); this.motionGap = Math.max(33, (performance.now() - t0) * 4); if (more) this.dirty = true; } catch (e) { console.error(e); }
     }
     requestAnimationFrame(this.frame);
   };
-  private mirrors = new Mirrors(); private pond = new Pond(); private panes = new Panes(); private film = new Film(() => this.redraw()); private tone = new Tone();
+  private mirrors = new Mirrors(); private monitors = new Monitors(); private pond = new Pond(); private panes = new Panes(); private film = new Film(() => this.redraw()); private tone = new Tone();
   private playParticles() {
     const three = this.drawn.filter((v) => !v.flat), on = this.prefs.previews.effects && (three.length ? three.some((v) => this.shadeOf(v) !== 'wire') : this.prefs.shade !== 'wire'), p = this.particles; if (p.root.parent !== this.scene.root) this.scene.root.add(p.root); p.root.visible = on;
     p.sync(this.doc, (u) => on && this.scene.visible(u), { map: this.scene.mapPath, drag: this.scene.dragging, moving: this.scene.moving, stamp: `${this.doc.version}|${this.scene.shape}|${this.scene.seen}|${on}` });
@@ -539,6 +555,7 @@ export class Editor {
     for (const k of this.doc.kids.get(uid) ?? []) { const s = this.doc.objects.get(k); if (s?.kind !== 'solid') continue; const g = geoOf(s); for (const z of [0, 32, 64]) if (g.planes.every((q) => dot(q.n, [eye[0], eye[1], eye[2] - z]) <= q.d + 16 * (Math.abs(q.n[0]) + Math.abs(q.n[1])))) return true; }
     return false;
   }
+  /** Goes up when an animated prop takes another pose. */ private poses = 0;
   private lamps: ReturnType<MapScene['lights']> = { lights: [], sun: null };
   /** Community Edition softens light at an angle; the first Portal 2 does not. */
   private get strata() { return /p2ce|strata|momentum|revolution/i.test((this.game?.dir ?? '') + (this.game?.exe ?? '')); }
@@ -556,7 +573,8 @@ export class Editor {
     }
     // While something is dragged, only the light moves; the room follows when it is dropped.
     this.bounce.update(now, this.scene, this.lib, this.lamps.lights, this.lamps.sun, this.strata);
-    return this.lighting.shadows(this.gl!, this.scene.root, v.eye, now);
+    const more = this.lighting.shadows(this.gl!, this.scene.root, v.eye, now); this.lighting.drops(this.gl!, this.scene.root, v.eye, this.prefs.previews.drops ? this.scene.air().drop : null, `${this.scene.shape}|${this.scene.seen}|${this.poses}|${drag?.join() ?? ''}|${this.lib.work.done}`);
+    return more;
   }
   private draw() {
     const own = this.inset; if (own) { const W = this.overC!.clientWidth, H = this.overC!.clientHeight, w = own.out.clientWidth || 1, h = own.out.clientHeight || 1, k = Math.min(1, W / w, H / h); own.v.x = own.v.y = 0; own.v.w = w * k; own.v.h = h * k; }
@@ -585,9 +603,14 @@ export class Editor {
       }
       if (game && v === this.drawn.find((x) => this.isLit(x))) {
         const spots = this.scene.cubes(), settled = !this.lib.waiting && !this.scene.dragging;
-        if (settled && this.mirrors.step(gl, v.eye, spots, `${this.scene.shape}|${this.scene.seen}|${this.bounce.stats?.ms}|${LIGHT.uGridOn.value}|${this.lib.work.done}`, performance.now(), (m) => { this.pondOff(() => { const s = this.effects.sky(gl, m, this.doc, fog, true); this.effects.fog(fog ? m : null); gl.render(this.scene.root, m.camera(false, true)); this.effects.fog(null); if (s) this.effects.hideSky(false); }); })) this.redraw();
-        this.film.measure(gl, v.eye, `${this.scene.shape}|${this.lib.work.done}|${this.scene.seen}|${this.doc.version}|${this.bounce.stats?.ms}|${LIGHT.uGridOn.value}`, this.exposure(), (m) => { const s = this.prefs.previews.sky && this.effects.sky(gl, m, this.doc, fog, true); this.effects.fog(fog ? m : null); gl.render(this.scene.root, m.camera(false, true)); this.effects.fog(null); if (s) this.effects.hideSky(false); });
+        if (settled && this.mirrors.step(gl, v.eye, spots, `${this.scene.shape}|${this.scene.seen}|${this.bounce.stats?.ms}|${LIGHT.uGridOn.value}|${this.lib.work.done}`, performance.now(), (m) => { this.lighting.steady(() => this.pondOff(() => { const s = this.effects.sky(gl, m, this.doc, fog, true); this.effects.fog(fog ? m : null); gl.render(this.scene.root, m.camera(false, true)); this.effects.fog(null); if (s) this.effects.hideSky(false); })); })) this.redraw();
+        this.film.measure(gl, v.eye, `${this.scene.shape}|${this.lib.work.done}|${this.scene.seen}|${this.doc.version}|${this.bounce.stats?.ms}|${LIGHT.uGridOn.value}`, this.exposure(), (m) => this.lighting.steady(() => { const s = this.prefs.previews.sky && this.effects.sky(gl, m, this.doc, fog, true); this.effects.fog(fog ? m : null); gl.render(this.scene.root, m.camera(false, true)); this.effects.fog(null); if (s) this.effects.hideSky(false); }));
         gl.setScissorTest(true); gl.setViewport(v.x, H - v.y - v.h, v.w, v.h); gl.setScissor(v.x, H - v.y - v.h, v.w, v.h);
+      }
+      if (looks && this.lib.screens && v === this.drawn.find((x) => !x.flat)) {
+        if (!clean) this.scene.forGame();
+        this.monitors.step(gl, v.eye, this.prefs.previews.screens ? this.scene.screens() : [], performance.now(), `${this.scene.shape}|${this.lib.work.done}|${this.scene.seen}|${this.bounce.stats?.ms}|${LIGHT.uGridOn.value}|${lit}`, v.w / v.h, (m, cam) => this.pondOff(() => { const s = this.prefs.previews.sky && this.effects.sky(gl, m, this.doc, fog, true); this.effects.fog(fog && cam.fog ? m : null, cam.fog); gl.render(this.scene.root, m.camera(false, true)); this.effects.fog(null); if (s) this.effects.hideSky(false); }), (a, b) => this.film.develop(gl, a, b));
+        gl.setScissorTest(true); gl.setClearColor(0, 0); gl.setViewport(v.x, H - v.y - v.h, v.w, v.h); gl.setScissor(v.x, H - v.y - v.h, v.w, v.h);
       }
       if (game) { this.film.begin(gl, Math.round(v.w * q), Math.round(v.h * q)); }
       const sky = looks && this.prefs.previews.sky && this.effects.sky(gl, v, this.doc, fog, game);
@@ -774,7 +797,8 @@ export class Editor {
         hits.push({ uid: x.uid, t: classOf(x) === 'func_instance' ? t.t + (t.far - t.t) / 2 : t.t, point: add(o, mul(d, t.t)), normal: t.n });
       }
     }
-    return hits.sort((a, b) => a.t - b.t);
+    // What is too far away to be drawn cannot be clicked either.
+    return (p.vp.flat || !this.prefs.far ? hits : hits.filter((h) => h.t <= this.prefs.far)).sort((a, b) => a.t - b.t);
   }
   /** How far a ray gets before it meets a wall. Triggers and clips let it through. */
   rayHit(o: Vec3, d: Vec3, skip?: ReadonlySet<number>): number | null {
@@ -795,12 +819,12 @@ export class Editor {
     return last;
   }
   /** How far below a point the next surface is. */
-  rayDown(o: Vec3, skip: ReadonlySet<number>, up = false): number | null {
+  rayDown(o: Vec3, skip: ReadonlySet<number>, up = false, /** Gets the way the surface faces. */ out?: { n: Vec3 }): number | null {
     const d: Vec3 = [0, 0, up ? 1 : -1]; let best: number | null = null;
     for (const x of this.doc.objects.values()) {
       if (x.kind !== 'solid' || skip.has(x.uid) || !this.isVisible(x.uid) || x.sides.every((s) => /^tools[\\/]tools(trigger|clip|playerclip|npcclip|areaportal|hint|skip|invisible|occluder)/i.test(s.material))) continue;
       const b = geoOf(x).box; if (o[0] < b.min[0] || o[0] > b.max[0] || o[1] < b.min[1] || o[1] > b.max[1] || ((up ? b.max[2] < o[2] : b.min[2] > o[2]) && !x.sides.some((s) => s.disp))) continue;
-      const h = x.sides.some((s) => s.disp) ? this.rayDisp(o, d, x) : raySolid(o, d, x); if (h && h.t >= 0 && (best === null || h.t < best)) best = h.t;
+      const h = x.sides.some((s) => s.disp) ? this.rayDisp(o, d, x) : raySolid(o, d, x); if (h && h.t >= 0 && (best === null || h.t < best)) { best = h.t; if (out) out.n = ('lean' in h && h.lean) || geoOf(x).planes[h.face!].n; }
     }
     return best;
   }
@@ -819,7 +843,7 @@ export class Editor {
   }
 
   // ---- input
-  setTool(id: ToolId) { if (this.tool.id === id) return; this.tool.leave?.(); this.tool = this.tools[id]; this.tool.enter?.(); this.redraw(); this.notify(); }
+  setTool(id: ToolId) { if (this.tool.id === id) return; this.tool.leave?.(); this.tool = this.tools[id]; this.tool.enter?.(); this.tools.face.left = []; this.redraw(); this.notify(); }
   private pointer(e: MouseEvent): Pointer | null {
     const r = this.overC!.getBoundingClientRect(), X = e.clientX - r.left, Y = e.clientY - r.top;
     const vp = this.capture || this.nav ? this.active : this.shown.find((v) => X >= v.x && Y >= v.y && X < v.x + v.w && Y < v.y + v.h);

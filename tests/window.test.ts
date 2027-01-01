@@ -45,7 +45,7 @@ describe.skipIf(!GAME)('The window', () => {
   }, 30000);
   test('Coarse makes terrain with light samples that fit', async () => {
     await ok('create', { items: [{ min: [0, 2000, 0], max: [4096, 2512, 16], material: 'dev/dev_measuregeneric01' }] });
-    await r.page.evaluate(() => { const ed = (window as any).ed, s = [...ed.doc.objects.values()].at(-1) as any, side = s.sides.findIndex((q: any) => q.plane.every((p: number[]) => p[2] === 16)); ed.setTool('face'); ed.tools.face.faces = [{ uid: s.uid, side }]; ed.notify(); });
+    await r.page.evaluate(() => { const ed = (window as any).ed, s = [...ed.doc.objects.values()].at(-1) as any, side = s.sides.findIndex((q: any) => q.plane.every((p: number[]) => p[2] === 16)); ed.setTool('face'); ed.tools.face.faces = [{ uid: s.uid, side }]; ed.setTool('sculpt'); });
     // The panel is a page of its own when it is out of the window.
     let go = null; for (let i = 0; i < 50 && !go; i++) { for (const w of r.app.windows()) { const b = w.getByRole('button', { name: 'Coarse', exact: true }); if (await b.count()) go = b; } await r.page.waitForTimeout(100); }
     expect(go).toBeTruthy(); await go!.click({ timeout: 4000 });

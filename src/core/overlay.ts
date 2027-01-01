@@ -1,7 +1,7 @@
 import type { Doc } from './doc';
 import { dispPoints, dispTris } from './disp';
 import { add, applyPoint, applyVec, cross, dot, len, type Mat, mul, norm, parseVec, sub, type Vec3 } from './math';
-import { classOf, type Entity, isTool, keyOf, type Solid, withKey } from './model';
+import { classOf, type Entity, isTool, keyOf, type Obj, type Solid, withKey } from './model';
 import { geoOf } from './solid';
 
 /** A picture laid on surfaces. Corners run bottom left, top left, top right, bottom right, along u and v from o. */
@@ -37,6 +37,8 @@ function inside(q: P2[], x: number, y: number): P2 {
   }
   return [s, t];
 }
+/** All that finding surfaces needs to know about a map. */
+export type Brushes = Pick<Doc, 'shown'> & { objects: ReadonlyMap<number, Obj> };
 /** The part of one polygon the picture covers. */
 function cover(w: Overlay, poly: Vec3[], n: Vec3): Piece | null {
   if (dot(n, w.n) < 0.05) return null;
@@ -62,9 +64,9 @@ export const piecesOf = (w: Overlay, find: FindSide): Piece[] => w.sides.flatMap
 
 const areaOf = (p: Piece) => { let a: Vec3 = [0, 0, 0]; for (let i = 2; i < p.pts.length; i++) a = add(a, cross(sub(p.pts[i - 1], p.pts[0]), sub(p.pts[i], p.pts[0]))); return len(a) / 2; };
 /** The game only draws overlays on the world and on func_detail. */
-export const holds = (d: Doc, s: Solid) => { const p = d.objects.get(s.parent); return !(p?.kind === 'entity') || /^(worldspawn|func_detail)/i.test(classOf(p)); };
+export const holds = (d: Brushes, s: Solid) => { const p = d.objects.get(s.parent); return !(p?.kind === 'entity') || /^(worldspawn|func_detail)/i.test(classOf(p)); };
 /** Every surface right under the picture. */
-export function under(w: Overlay, d: Doc, visible: (uid: number) => boolean = () => true, any = false): number[] {
+export function under(w: Overlay, d: Brushes, visible: (uid: number) => boolean = () => true, any = false): number[] {
   const c = cornersOf(w), lo = [0, 1, 2].map((i) => Math.min(...c.map((p) => p[i])) - 1), hi = [0, 1, 2].map((i) => Math.max(...c.map((p) => p[i])) + 1), out: number[] = [], base = dot(w.n, w.o);
   for (const o of d.objects.values()) {
     if (o.kind !== 'solid') continue;

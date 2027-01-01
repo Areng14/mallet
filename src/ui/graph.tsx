@@ -98,7 +98,7 @@ export function Graph({ ed, of }: { ed: Editor; of?: number[] }) {
   const [draft, setDraft] = useState<Draft | null>(null), [ask, setAsk] = useState<Ask | null>(null), [menu, setMenu] = useState(false), [moves, bump] = useState(0), [box, setBox] = useState<Extract<Drag, { kind: 'box' }> | null>(null);
   const [show, setShow] = useState<Show | null>(null), [clock, setClock] = useState(0), [playing, setPlaying] = useState(false);
   const el = useRef<HTMLDivElement>(null), drag = useRef<Drag | null>(null), spots = useRef<Record<Mode, Map<string, Spot>>>({ sel: new Map(), all: new Map(), own: new Map() }), fit = useRef(true), /** Keeps everything in view while the window changes size, until the user moves the view. */ auto = useRef(true), restored = useRef(false);
-  const live = useRef(view), gap = of ? 72 : 120;
+  const live = useRef(view);
   const [naming, setNaming] = useState<Frame | null>(null), [fspot, setFspot] = useState<{ x: number; y: number; f: Frame } | null>(null), [fmenu, setFmenu] = useState(false), /** The frame that would take what is being dragged. */ [into, setInto] = useState<Frame | null>(null);
   const [guides, setGuides] = useState<{ x?: number; y?: number } | null>(null), /** The block picked in the Properties window, where the map's selection must stay as it is. */ [mine, setMine] = useState<number[]>([]); live.current = view;
 
@@ -114,12 +114,14 @@ export function Graph({ ed, of }: { ed: Editor; of?: number[] }) {
   useEffect(() => { if (mode !== 'sel' || !chosen.length || chosen.every((u) => shown.has(u))) return; spots.current.sel = new Map(); setExtra(new Set()); setOff(new Set()); setPorts([]); setSeed(neighbors(all, chosen)); fit.current = true; }, [chosenKey, mode]);
 
   const files = d.entities().filter((e) => classOf(e).toLowerCase() === 'func_instance').map((e) => (ed.lib.instance(ed.path, keyOf(e, 'file') ?? '') ? 1 : 0)).join('');
+  // Wider where words on the wires need the room.
+  const gapOf = (g: ReturnType<typeof buildGraph>) => (of && !g.wires.some((w) => w.o.param.length > 3 || Number(w.o.delay)) ? 72 : 120);
   const g = useMemo(() => {
     const g = buildGraph(d, all, shown, (e) => offers(ed, e));
     for (const [u, o] of ports) { const n = g.nodes.find((x) => x.uid === u); if (n && !n.outs.some((x) => x.toLowerCase() === o.toLowerCase())) n.outs.push(o); }
     const at = spots.current[mode];
     if (mode === 'all' && !restored.current) { restored.current = true; const old = saved(ed); for (const n of g.nodes) { const p = n.uid !== undefined && old?.[(d.objects.get(n.uid) as Entity).id]; if (p) at.set(n.key, { x: p[0], y: p[1] }); } }
-    settle(g, at, gap);
+    settle(g, at, gapOf(g));
     return g;
   }, [all, shown, ports, mode, files]);
   /** The wire handle clicked last, to notice a double click. */
@@ -149,7 +151,7 @@ export function Graph({ ed, of }: { ed: Editor; of?: number[] }) {
     let any = false; for (const k of moving.keys()) { const n = by.get(k); if (n?.uid === undefined) continue; const id = idOf(n.uid)!, was = frames.find((f) => f.ids.includes(id)); if (was && !inFrame(was, moving).length) continue; const now = frameAt(n, moving); if (now === was) continue; if (was) was.ids = was.ids.filter((i) => i !== id); now?.ids.push(id); any = true; }
     if (any) keepFrames();
   };
-  const organize = () => { unbend(g.wires); at.clear(); for (const [k, p] of layoutFramed(g, frames.map((f) => inFrame(f).map((n) => n.key)), gap)) at.set(k, p); if (mode === 'all') keep(ed, at, by); fit.current = true; bump((n) => n + 1); };
+  const organize = () => { unbend(g.wires); at.clear(); for (const [k, p] of layoutFramed(g, frames.map((f) => inFrame(f).map((n) => n.key)), gapOf(g))) at.set(k, p); if (mode === 'all') keep(ed, at, by); fit.current = true; bump((n) => n + 1); };
   const picked = g.wires.filter((w) => wires.has(w.key)), pickedKey = picked.map((w) => w.key).join();
   useEffect(() => { ed.marked = picked.map((w) => w.o); ed.redraw(); }, [pickedKey, d.version]);
   useEffect(() => () => { ed.marked = []; ed.redraw(); }, []);

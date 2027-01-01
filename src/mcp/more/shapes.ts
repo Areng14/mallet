@@ -376,8 +376,8 @@ async function letFall(c: Claude, a: Args) {
     while (f.on) {
       if (c.d !== d || d.version !== ran) { f.stop(false); d.setPreview(null); throw new Say('The user changed something while things were falling, so it was stopped and nothing moved. Try again.'); }
       if (ed.busy) { if (performance.now() > end) throw new Say('The user is dragging something in the map right now. Nothing moved. Try again in a moment.'); await wait(50); continue; }
-      if (performance.now() > end) { c.adopt('Let fall', null, () => f.stop(true)); notes.add('They were still moving after 35 seconds and were kept where they were.'); break; }
-      c.adopt('Let fall', null, () => { for (const t0 = performance.now(); f.on && performance.now() - t0 < 30;) f.tick(0.05); }); if (f.on) ran = d.version; await wait(0);
+      if (performance.now() > end) { c.adopt('Drop with physics', null, () => f.stop(true)); notes.add('They were still moving after 35 seconds and were kept where they were.'); break; }
+      c.adopt('Drop with physics', null, () => { for (const t0 = performance.now(); f.on && performance.now() - t0 < 30;) f.tick(0.05); }); if (f.on) ran = d.version; await wait(0);
     }
   } finally { if (f.on) { f.stop(false); d.setPreview(null); } }
   const step = d.lastStep !== was ? d.lastStep : null, moved = new Set(step?.changes.map(([u]) => u)), lay = d.entities().filter((e) => isOverlay(e) && moved.has(e.uid)); if (lay.length) notes.add(`${plural(lay.length, 'overlay')} on them went along: ${names(c, lay)}.`);

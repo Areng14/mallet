@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { type ReactNode, useMemo, useState } from 'react';
 import { bevel, type Edges, tile } from '../core/craft';
 import { copyText, type Doc, pasteInto, transformObj } from '../core/doc';
 import { about, boxCenter, compose, rotation, scaling, translation, type Vec3 } from '../core/math';
@@ -9,7 +9,7 @@ import type { Editor } from '../view/editor';
 import { toProp } from '../view/props';
 import type { Trace } from '../view/tracing';
 import { changeUnits } from './commands';
-import { Button, Dialog, Field, Num, Row, Segment, Select } from './kit';
+import { Axes, Button, Dialog, Field, Num, Row, Segment, Select } from './kit';
 
 const XYZ = ['X', 'Y', 'Z'] as const, some = (n: number, one: string, more = one + 's') => `${n.toLocaleString()} ${n === 1 ? one : more}`;
 
@@ -31,7 +31,7 @@ export function Tiles({ ed, onClose }: { ed: Editor; onClose(): void }) {
     if (n && l.some((s) => s.sides.some((x) => x.disp))) ed.say('Terrain on brushes that were split is gone. Undo brings it back.', true); onClose();
   };
   return <Dialog title="Split into tiles" onClose={onClose} foot={<><span className="grow">{count > 4000 ? 'That is too many pieces.' : some(count, 'piece')}</span><Button onClick={onClose}>Cancel</Button><Button kind="primary" disabled={count > 4000 || count <= l.length} onClick={go}>Split</Button></>}><div className="rows">
-    <Row label="Tile size" tip="Leave a box empty to keep that direction whole.">{XYZ.map((x, i) => <Num key={x} aria-label={x} title={x} min={1} step={ed.prefs.grid} autoFocus={i === 0} value={size[i] || null} onClear={() => set((o) => o.map((q, k) => (k === i ? 0 : q)) as Vec3)} onCommit={(v) => set((o) => o.map((q, k) => (k === i ? v : q)) as Vec3)} />)}</Row>
+    <Row label="Tile size" tip="Leave a box empty to keep that direction whole."><Axes>{XYZ.map((x, i) => <Num key={x} aria-label={x} min={1} step={ed.prefs.grid} autoFocus={i === 0} value={size[i] || null} onClear={() => set((o) => o.map((q, k) => (k === i ? 0 : q)) as Vec3)} onCommit={(v) => set((o) => o.map((q, k) => (k === i ? v : q)) as Vec3)} />) as [ReactNode, ReactNode, ReactNode]}</Axes></Row>
     <Row label="Start at" htmlFor="t-f"><Select id="t-f" value={from} options={[['corner', 'Corner of the selection'], ['map', 'Middle of the map']]} onChange={(v) => setFrom(v as 'corner')} /></Row></div></Dialog>;
 }
 
@@ -71,7 +71,7 @@ export function Vary({ ed, onClose }: { ed: Editor; onClose(): void }) {
   const go = () => { const r = (v: number) => (Math.random() * 2 - 1) * v; changeUnits(ed, 'Random changes', (l) => l.map(({ box, origin }) => compose(translation([r(shift), r(shift), r(up)]), about(compose(rotation(1, r(lean)), compose(rotation(0, r(lean)), rotation(2, r(turn)))), origin ?? boxCenter(box))))); };
   const num = (id: string, label: string, tip: string, v: number, set: (v: number) => void, max?: number) => <Row label={label} tip={tip} htmlFor={id}><Num id={id} min={0} max={max} value={v} onCommit={set} /></Row>;
   return <Dialog title="Random changes" onClose={onClose} foot={<><span className="grow" /><Button onClick={onClose}>Close</Button><Button kind="primary" disabled={!turn && !lean && !shift && !up} title="Each press starts from how things are now." onClick={go}>Apply</Button></>}><div className="rows">
-    {num('v-t', 'Turn', 'The most degrees an object turns, to the left or right. Every object gets its own amount.', turn, setTurn, 180)}{num('v-l', 'Lean', 'The most degrees an object leans away from upright.', lean, setLean, 90)}{num('v-m', 'Move sideways', 'The most units an object moves along X and Y.', shift, setShift)}{num('v-u', 'Move up or down', 'The most units an object moves along Z.', up, setUp)}</div></Dialog>;
+    {num('v-t', 'Turn up to', 'The most degrees an object turns, to the left or right. Every object gets its own amount.', turn, setTurn, 180)}{num('v-l', 'Lean up to', 'The most degrees an object leans away from upright.', lean, setLean, 90)}{num('v-m', 'Sideways up to', 'The most units an object moves along X and Y.', shift, setShift)}{num('v-u', 'Height up to', 'The most units an object moves along Z.', up, setUp)}</div></Dialog>;
 }
 
 /** A picture behind one of the flat views. Changes show at once. */

@@ -1,7 +1,9 @@
 import { classOf, type Entity, keyOf, type Obj, type Output } from './model';
 
 /** What a map's own logic has set by the time the player can look around. */
-export interface Start { /** The fog the player was given, by name. */ fog: string | null; /** The exposure controllers, each with what it was told by now, by input name in lower case. */ eyes: Eye[]; /** Places that change the exposure when the player walks in or out. */ rooms: Room[]; /** What it switched on or off in the first second, by number. Things inside instances are left out. */ on: Map<number, boolean> }
+export interface Start { /** The fog the player was given, by name. */ fog: string | null; /** The exposure controllers, each with what it was told by now, by input name in lower case. */ eyes: Eye[]; /** Places that change the exposure when the player walks in or out. */ rooms: Room[]; /** What it switched on or off in the first second, by number. Things inside instances are left out. */ on: Map<number, boolean>; /** What else it told things in that second, by number. */ told: Map<number, Told> }
+/** What the map's logic told one entity. */
+export interface Told { skin?: number; body?: number; /** Played once. */ anim?: string; /** Played from then on. */ usual?: string; /** How a light changes, a letter for each tenth of a second. */ pattern?: string; /** Lights and cameras: whether it is on. */ on?: boolean; /** The camera a monitor shows, by its full name. */ camera?: string }
 /** One env_tonemap_controller. */
 export interface Eye { name: string; /** Used when nothing else is asked for. */ main: boolean; told: Map<string, number> }
 export interface Tell { eye: number; input: string; param: string }
@@ -16,11 +18,26 @@ export function tell(told: Map<string, number>, input: string, param: string) {
   if (Number.isFinite(v)) { told.delete(as); told.set(as, v); }
 }
 const SWITCH: Record<string, boolean> = { enable: true, turnon: true, enabledraw: true, showsprite: true, start: true, forcespawn: true, lighton: true, disable: false, turnoff: false, disabledraw: false, hidesprite: false, stop: false, kill: false, lightoff: false };
+/** What an input changes on an entity, or null if it changes nothing that shows. */
+function hear(e: Entity, c: string, input: string, param: string, was: Told | undefined, full: (n: string) => string): Told | null {
+  const flag = (parseInt(keyOf(e, 'spawnflags') ?? '0') & 1) > 0, n = parseInt(param, 10);
+  if (/^(light|env_projectedtexture$)/.test(c)) {
+    if (input === 'turnon' || input === 'turnoff') return { on: input === 'turnon' };
+    if (input === 'toggle' && c.startsWith('light')) return { on: !(was?.on ?? !flag) };
+    return (input === 'setpattern' || input === 'fadetopattern') && param ? { pattern: param, on: true } : null;
+  }
+  if (c === 'point_camera') return /^(seton|setonandturnothersoff|activate)$/.test(input) ? { on: true } : /^(setoff|deactivate)$/.test(input) ? { on: false } : null;
+  if (c === 'func_monitor' || c === 'info_camera_link') return input === 'setcamera' && param ? { camera: full(param.toLowerCase()) } : null;
+  if (!/^(prop_|npc_)/.test(c)) return null;
+  if (input === 'skin' && n >= 0) return { skin: n }; if (input === 'setbodygroup' && n >= 0) return { body: n };
+  if (/^setanimation(noreset)?$/.test(input) && param) return { anim: param }; if (input === 'setdefaultanimation' && param) return { usual: param };
+  return null;
+}
 interface Named { e: Entity; name: string; /** Turns a name used inside the same file into its full name. */ full: (n: string) => string }
 
 /** Follows the map's logic from the moment it starts, through relays and instances, but not into anything a player has to do first. */
 export function startOf(objects: Iterable<Obj>, inside: (e: Entity) => Iterable<Obj> | null | undefined, soon = 5): Start {
-  const all: Named[] = [], by = new Map<string, Named[]>(), out: Start = { fog: null, eyes: [], rooms: [], on: new Map() }, top = new Set<Entity>();
+  const all: Named[] = [], by = new Map<string, Named[]>(), out: Start = { fog: null, eyes: [], rooms: [], on: new Map(), told: new Map() }, top = new Set<Entity>();
   const eyes = new Map<Named, number>(), rooms: Named[] = [];
   const take = (list: Iterable<Obj>, full: (n: string) => string, depth: number) => {
     for (const o of list) {
@@ -31,7 +48,7 @@ export function startOf(objects: Iterable<Obj>, inside: (e: Entity) => Iterable<
         if (kids) take(kids, (n) => (!n || /^[@!]/.test(n) || how === '2' || !at.name ? n : how === '1' ? `${n}-${at.name}` : `${at.name}-${n}`), depth + 1);
       } else if (c === 'env_tonemap_controller') { all.push(at); eyes.set(at, out.eyes.push({ name: at.name, main: (parseInt(keyOf(o, 'spawnflags') ?? '0') & 1) > 0, told: new Map() }) - 1); if (at.name) by.set(at.name, [...(by.get(at.name) ?? []), at]);
       } else if (/^trigger_/.test(c)) { if (!depth) { rooms.push(at); top.add(o); all.push(at); if (at.name) by.set(at.name, [...(by.get(at.name) ?? []), at]); }
-      } else if (at.name ? !/^(trigger_|info_|light|ambient_|func_instance_)/.test(c) : /^logic_auto$/.test(c)) { if (!depth) top.add(o); all.push(at); if (at.name) by.set(at.name, [...(by.get(at.name) ?? []), at]); }
+      } else if (at.name ? !/^(trigger_|info_(?!camera_link$)|ambient_|func_instance_)/.test(c) : /^logic_auto$/.test(c)) { if (!depth) top.add(o); all.push(at); if (at.name) by.set(at.name, [...(by.get(at.name) ?? []), at]); }
     }
   };
   take(objects, (n) => n, 0);
@@ -45,7 +62,8 @@ export function startOf(objects: Iterable<Obj>, inside: (e: Entity) => Iterable<
     if (input === 'setfogcontroller') { if (!tells) out.fog = from.full(o.param.toLowerCase()); continue; }
     const hits = target.endsWith('*') ? all.filter((n) => n.name.startsWith(target.slice(0, -1))) : by.get(target) ?? (target === 'env_tonemap_controller' ? [...eyes.keys()] : []);
     for (const n of hits) {
-      const c = classOf(n.e).toLowerCase(), lit = SWITCH[input]; if (!tells && lit !== undefined && at <= 1 && top.has(n.e) && !/^logic_/.test(c)) out.on.set(n.e.uid, lit);
+      const c = classOf(n.e).toLowerCase(), lit = SWITCH[input], early = !tells && at <= 1 && top.has(n.e); if (early && lit !== undefined && !/^(logic_|light)/.test(c)) out.on.set(n.e.uid, lit);
+      if (early) { const was = out.told.get(n.e.uid), now = hear(n.e, c, input, o.param.trim(), was, from.full); if (now) out.told.set(n.e.uid, { ...was, ...now }); }
       if (c === 'logic_relay' && input === 'trigger' && keyOf(n.e, 'StartDisabled') !== '1') add(n, /^OnTrigger$/i, at);
       else if (c === 'env_tonemap_controller') { const eye = eyes.get(n)!; if (tells) tells.push({ eye, input, param: o.param }); else tell(out.eyes[eye].told, input, o.param); }
     }

@@ -72,7 +72,7 @@ export class Falling {
   /** Ends it, keeping things where they are now or putting them back. */
   stop(keep: boolean) {
     if (!this.on) return; const d = this.drop, ed = this.ed; this.on = false; this.drop = null;
-    if (d) { if (keep && ed.doc.version === this.ver) { const l = (this.drop = d, this.moved()), lost = this.units.size - d.moves(this.floor).size; this.drop = null; ed.doc.edit('Let fall', (t) => { for (const o of l) t.set(o); }); if (lost) ed.say(lost === 1 ? 'One of them has nothing under it, so it stayed put.' : `${lost} of them have nothing under them, so they stayed put.`, true); } else ed.doc.setPreview(null); }
+    if (d) { if (keep && ed.doc.version === this.ver) { const l = (this.drop = d, this.moved()), lost = this.units.size - d.moves(this.floor).size; this.drop = null; ed.doc.edit('Drop with physics', (t) => { for (const o of l) t.set(o); }); if (lost) ed.say(lost === 1 ? 'One of them has nothing under it, so it stayed put.' : `${lost} of them have nothing under them, so they stayed put.`, true); } else ed.doc.setPreview(null); }
     this.units.clear(); ed.redraw(); ed.notify();
   }
 }

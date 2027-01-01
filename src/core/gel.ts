@@ -8,6 +8,8 @@ export interface Drop { p: Vec3; v: Vec3; size: number; life: number }
 export interface Mark { p: Vec3; n: Vec3; r: number; kind: number }
 /** Gravity, air drag, and the reach of one drop's paint, all from the game's own settings. */
 export const FULL = 0.88, FALL = 600, DRAG = 0.1, REACH = 60;
+/** Paint fills whole lightmap squares, so on a coarser lightmap it reaches further. Measured in the game with squares of 8, 16 and 32 units. */
+const SPILL = 0.75, grainOf = (w: Wall, i: number) => Math.max(4, Math.min(64, w.grain[i]));
 const LONGEST = 8;
 /** Where a drop is after some time. */
 export const dropAt = (p: Vec3, v: Vec3, t: number): Vec3 => { const k = (1 - Math.exp(-DRAG * t)) / DRAG; return [p[0] + v[0] * k, p[1] + v[1] * k, p[2] + (v[2] + FALL / DRAG) * k - FALL / DRAG * t]; };
@@ -44,22 +46,22 @@ export function coat(marks: Mark[], walls: Walls, takes: (material: string) => b
   // Paint does not reach a face that has something else in front of it.
   const open = (m: Mark, w: Wall, i: number) => { const { n, d } = w.planes[i], f = w.faces[i]; if (Math.abs(dot(n, m.p) - d) < 2) return true; let q = sub(m.p, mul(n, dot(n, m.p) - d)); f.forEach((a, k) => { const out = norm(cross(sub(f[(k + 1) % f.length], a), n)), far = dot(sub(q, a), out); if (far > 0) q = sub(q, mul(out, far)); }); const hit = walls.sweep(add(m.p, m.n), add(q, n)); return !hit || hit.wall === w || hit.t > 0.9; };
   for (const m of marks) {
-    const b: Box = { min: sub(m.p, [m.r, m.r, m.r]), max: add(m.p, [m.r, m.r, m.r]) };
+    const far = m.r + 64 * SPILL, b: Box = { min: sub(m.p, [far, far, far]), max: add(m.p, [far, far, far]) };
     for (const w of walls.near(b)) if (!w.clip && !w.cleans) w.planes.forEach((q, i) => {
       if (w.faces[i].length < 3 || (w.ground && !w.ground.some((g) => g.side === i))) return; const d = dot(q.n, m.p) - q.d; if (!w.ground && (d < -2 || d >= m.r)) return;
-      if (w.faces[i].every((_, k) => dot(sub(m.p, w.faces[i][k]), norm(cross(q.n, sub(w.faces[i][(k + 1) % w.faces[i].length], w.faces[i][k])))) > -m.r) && takes(w.mats[i]) && open(m, w, i)) { let f = by.get(w); if (!f) by.set(w, f = new Map()); const l = f.get(i); if (l) l.push(m); else f.set(i, [m]); }
+      if (w.faces[i].every((_, k) => dot(sub(m.p, w.faces[i][k]), norm(cross(q.n, sub(w.faces[i][(k + 1) % w.faces[i].length], w.faces[i][k])))) > -m.r - SPILL * grainOf(w, i)) && takes(w.mats[i]) && open(m, w, i)) { let f = by.get(w); if (!f) by.set(w, f = new Map()); const l = f.get(i); if (l) l.push(m); else f.set(i, [m]); }
     });
   }
   const out: Coat[] = [];
   for (const [w, f] of by) for (const [i, l] of f) {
-    const n = w.planes[i].n, u = norm(cross(Math.abs(n[2]) > 0.9 ? [0, 1, 0] : [0, 0, 1], n)), v = cross(n, u), poly = w.faces[i], a = [Infinity, Infinity], z = [-Infinity, -Infinity], pa = [Infinity, Infinity], pz = [-Infinity, -Infinity], on = (p: Vec3) => [dot(u, p), dot(v, p)];
-    for (const m of l) on(m.p).forEach((x, k) => { a[k] = Math.min(a[k], x - m.r); z[k] = Math.max(z[k], x + m.r); }); for (const p of poly) on(p).forEach((x, k) => { pa[k] = Math.min(pa[k], x); pz[k] = Math.max(pz[k], x); });
+    const n = w.planes[i].n, u = norm(cross(Math.abs(n[2]) > 0.9 ? [0, 1, 0] : [0, 0, 1], n)), v = cross(n, u), poly = w.faces[i], a = [Infinity, Infinity], z = [-Infinity, -Infinity], pa = [Infinity, Infinity], pz = [-Infinity, -Infinity], on = (p: Vec3) => [dot(u, p), dot(v, p)], spill = SPILL * grainOf(w, i);
+    for (const m of l) on(m.p).forEach((x, k) => { a[k] = Math.min(a[k], x - m.r - spill); z[k] = Math.max(z[k], x + m.r + spill); }); for (const p of poly) on(p).forEach((x, k) => { pa[k] = Math.min(pa[k], x); pz[k] = Math.max(pz[k], x); });
     const lo = a.map((x, k) => Math.max(x, pa[k])), hi = z.map((x, k) => Math.min(x, pz[k])); if (lo[0] >= hi[0] || lo[1] >= hi[1]) continue;
-    const step = Math.max(4, Math.min(64, w.grain[i]), Math.max(hi[0] - lo[0], hi[1] - lo[1]) / 380), W = Math.ceil((hi[0] - lo[0]) / step) + 6, H = Math.ceil((hi[1] - lo[1]) / step) + 6, cover = new Float32Array(W * H * 4), x0 = (Math.floor(lo[0] / step) - 2) * step, y0 = (Math.floor(lo[1] / step) - 2) * step, ground = w.ground?.find((g) => g.side === i)?.tris;
+    const step = Math.max(grainOf(w, i), Math.max(hi[0] - lo[0], hi[1] - lo[1]) / 380), W = Math.ceil((hi[0] - lo[0]) / step) + 6, H = Math.ceil((hi[1] - lo[1]) / step) + 6, cover = new Float32Array(W * H * 4), x0 = (Math.floor(lo[0] / step) - 2) * step, y0 = (Math.floor(lo[1] / step) - 2) * step, ground = w.ground?.find((g) => g.side === i)?.tris;
     for (const m of l) {
-      const [cx, cy] = on(m.p), high = ground ? 0 : dot(n, m.p) - w.planes[i].d, slot = SLOT[m.kind] ?? -1;
-      for (let y = Math.max(0, Math.floor((cy - m.r - y0) / step)); y <= Math.min(H - 1, Math.ceil((cy + m.r - y0) / step)); y++) for (let x = Math.max(0, Math.floor((cx - m.r - x0) / step)); x <= Math.min(W - 1, Math.ceil((cx + m.r - x0) / step)); x++) {
-        const d = m.r - Math.hypot(x0 + (x + 0.5) * step - cx, y0 + (y + 0.5) * step - cy, high); if (d <= 0) continue; const k = Math.min(1, d / step + 0.25) * 0.4, at = (y * W + x) * 4;
+      const [cx, cy] = on(m.p), far = m.r + spill, high = ground ? 0 : dot(n, m.p) - w.planes[i].d, slot = SLOT[m.kind] ?? -1;
+      for (let y = Math.max(0, Math.floor((cy - far - y0) / step)); y <= Math.min(H - 1, Math.ceil((cy + far - y0) / step)); y++) for (let x = Math.max(0, Math.floor((cx - far - x0) / step)); x <= Math.min(W - 1, Math.ceil((cx + far - x0) / step)); x++) {
+        const d = far - Math.hypot(x0 + (x + 0.5) * step - cx, y0 + (y + 0.5) * step - cy, high); if (d <= 0) continue; const k = Math.min(1, d / step + 0.25) * 0.4, at = (y * W + x) * 4;
         for (let j = 0; j < 4; j++) cover[at + j] = j === slot ? cover[at + j] + (1 - cover[at + j]) * k : cover[at + j] * (1 - k);
       }
     }

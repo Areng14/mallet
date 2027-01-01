@@ -4,7 +4,7 @@ import { relink, track } from '../core/carve';
 import { type Editor, type HideKind, type Layout, PREVIEWS, SHADES, type Sheet } from '../view/editor';
 import { copyText, newEntity, pasteInto, transformObj } from '../core/doc';
 import { riders } from '../core/overlay';
-import { about, type Box, boxCenter, boxSize, rotation, scaling, sub, translation, type Vec3, vecStr } from '../core/math';
+import { about, anglesToMat, applyPoint, type Box, boxCenter, boxSize, compose, cross, norm, rotation, scaling, sub, tilted, translation, type Vec3, vecStr } from '../core/math';
 import { classOf, type Entity, keyOf, type Obj, type Solid, WORLD, withKey } from '../core/model';
 import { type Carved, carveAll } from '../core/carve';
 import { childrenOf } from '../core/family';
@@ -21,9 +21,9 @@ import { cutHole, evenBox } from '../core/craft';
 import { boxesMeet, boxMeets, inBox, meet, wired, within } from '../core/pick';
 import { parseVec } from '../core/math';
 
-export type DialogId = 'prop' | 'reference' | 'bevel' | 'tiles' | 'mirror' | 'vary' | 'toolbar' | 'hotspots' | 'saveprefab' | 'aim' | 'transform' | 'open' | 'materials' | 'models' | 'compile' | 'publish' | 'games' | 'palette' | 'duplicate' | 'hollow' | 'replace' | 'keys' | 'goto' | 'recover' | 'unsaved' | 'limits' | 'versions' | 'sounds' | 'project' | 'newfile';
+export type DialogId = 'effects' | 'prop' | 'reference' | 'bevel' | 'tiles' | 'mirror' | 'vary' | 'toolbar' | 'hotspots' | 'saveprefab' | 'aim' | 'transform' | 'open' | 'materials' | 'models' | 'compile' | 'publish' | 'games' | 'palette' | 'duplicate' | 'hollow' | 'replace' | 'keys' | 'goto' | 'recover' | 'unsaved' | 'limits' | 'versions' | 'sounds' | 'project' | 'newfile' | 'look';
 export interface DialogState { id: DialogId; arg?: unknown }
-export interface Cmd { id: string; name: string; /** Other words people search for. */ find?: string; keys?: string; /** Other keys that do the same. */ also?: string[]; /** Works by key and search, but stays out of the menu because a control on screen does it. */ quiet?: boolean; run(): void; off?: boolean; on?: boolean; danger?: boolean }
+export interface Cmd { id: string; name: string; /** Other words people search for. */ find?: string; keys?: string; /** Other keys that do the same. */ also?: string[]; /** Works by key and search, but stays out of the menu because a control on screen does it. */ quiet?: boolean; run(): void; off?: boolean; on?: boolean; danger?: boolean; /** What it does, for names that do not say it all. */ tip?: string }
 export interface Ui { open(d: DialogState): void; /** Asks about every map that is not saved, then goes on. */ guard(then: () => void): void; /** Closes a map, asking first when it is not saved. */ close(s: Sheet): void }
 
 export const HIDES: [HideKind, string][] = [['tools', 'Tool textures'], ['triggers', 'Triggers'], ['brushEnts', 'Other brush entities'], ['props', 'Props'], ['points', 'Other point entities'], ['world', 'World brushes']];
@@ -214,11 +214,29 @@ export function drop(ed: Editor, up = false) {
   moveUnits(ed, up ? 'Raise to ceiling' : 'Drop to floor', (l) => l.map(({ uids, box }) => {
     const mine = new Set(uids.flatMap((x) => [x, ...(ed.doc.kids.get(x) ?? [])])), c = boxCenter(box), s = boxSize(box); let best = Infinity;
     for (const [x, y] of [[0, 0], [-0.4, -0.4], [0.4, -0.4], [-0.4, 0.4], [0.4, 0.4]]) { const h = ed.rayDown([c[0] + s[0] * x, c[1] + s[1] * y, up ? box.max[2] - 1 : box.min[2] + 1], mine, up); if (h !== null) best = Math.min(best, h - 1); }
+    // Sunk a little into the floor or ceiling, it comes back out.
+    if (best === Infinity) { const k = Math.min(16, s[2] / 2), h = ed.rayDown([c[0], c[1], up ? box.max[2] - k : box.min[2] + k], mine, up); if (h !== null && h < k) best = h - k; }
     if (best === Infinity) { miss++; return [0, 0, 0]; }
     // An entity rests on its lowest point; with no model, on its box.
     return [0, 0, (up ? 1 : -1) * Math.round(best * 100) / 100];
   }));
-  if (miss) ed.say(miss === 1 ? `There is nothing ${up ? 'above' : 'under'} one of them.` : `There is nothing ${up ? 'above' : 'under'} ${miss} of them.`, true);
+  if (miss) ed.say(miss === 1 ? ed.doc.selection.size === 1 ? `There is nothing ${up ? 'above' : 'under'} it.` : `There is nothing ${up ? 'above' : 'under'} one of them.` : `There is nothing ${up ? 'above' : 'under'} ${miss} of them.`, true);
+}
+
+/** Drops each selected thing and leans it with the ground it lands on, keeping the way it faces. */
+export function lay(ed: Editor) {
+  let miss = 0; const still = translation([0, 0, 0]);
+  changeUnits(ed, 'Drop and tilt to ground', (l) => l.map(({ uids, box, origin }) => {
+    const mine = new Set(uids.flatMap((x) => [x, ...(ed.doc.kids.get(x) ?? [])])), c = boxCenter(box), s = boxSize(box), k = Math.min(16, s[0] * 0.35, s[1] * 0.35), under = (x: number, y: number, out?: { n: Vec3 }): Vec3 | null => { const z = box.min[2] + Math.min(16, s[2] / 2), t = ed.rayDown([x, y, z], mine, false, out); return t === null ? null : [x, y, z - t]; };
+    const hit = { n: [0, 0, 1] as Vec3 }, at = under(c[0], c[1], hit); if (!at) { miss++; return still; }
+    // Over uneven ground, the slope between points around it counts for more than the one spot under its middle.
+    const p = [under(c[0] - k, c[1]), under(c[0] + k, c[1]), under(c[0], c[1] - k), under(c[0], c[1] + k)]; let n = hit.n;
+    if (p.every((q) => q && Math.abs(q[2] - at[2]) < k * 2)) n = norm(cross(sub(p[1]!, p[0]!), sub(p[3]!, p[2]!)));
+    const o = ed.doc.objects.get(uids[0]), e = o?.kind === 'entity' && origin ? o : null, v = e && ed.scene.visual(e), turns = !e || !!v?.model || keyOf(e, 'angles') !== undefined || !!ed.lib.cls(classOf(e))?.props.some((q) => q.name.toLowerCase() === 'angles');
+    const foot: Vec3 = v?.model ? applyPoint(v.mat, [0, 0, v.box.min[2]]) : [c[0], c[1], box.min[2]], u = e ? anglesToMat(parseVec(keyOf(e, 'angles'))) : translation([0, 0, 0]), b = tilted([u[2], u[6], u[10]]), upright: ReturnType<typeof translation> = [b[0], b[4], b[8], 0, b[1], b[5], b[9], 0, b[2], b[6], b[10], 0];
+    const ground = under(foot[0], foot[1]) ?? at; return compose(translation(sub(ground, foot)), turns ? about(compose(tilted(n), upright), foot) : still);
+  }));
+  if (miss) ed.say(miss === 1 ? (ed.doc.selection.size === 1 ? 'There is nothing under it.' : 'There is nothing under one of them.') : `There is nothing under ${miss} of them.`, true);
 }
 
 export function commands(ed: Editor, ui: Ui) {
@@ -257,62 +275,78 @@ export function commands(ed: Editor, ui: Ui) {
       c('paste', 'Paste at pointer', () => void paste(ed, false), { keys: 'Ctrl+V', also: ['Shift+Insert'] }),
       c('pastein', 'Paste in place', () => void paste(ed, true), { keys: 'Ctrl+Alt+V' }),
       c('twin', 'Duplicate', () => duplicate(ed), { keys: 'Ctrl+D', off: !has }),
-      c('dup', 'Repeat copies…', () => ui.open({ id: 'duplicate' }), { keys: 'Ctrl+Shift+V', off: !has }),
+      c('dup', 'Repeat copies…', () => ui.open({ id: 'duplicate' }), { keys: 'Ctrl+Shift+V', off: !has, tip: 'Makes several copies in a row, each moved and turned by the same step.' }),
+      c('delete', 'Delete', () => remove(ed), { keys: 'Delete', off: !has, danger: true }),
+      null,
       c('copyprops', 'Copy properties', () => copyProps(ed), { keys: 'Ctrl+Alt+C', off: d.selectedEntities().length !== 1 }),
       c('pasteprops', 'Paste properties', () => pasteProps(ed), { keys: 'Ctrl+Alt+B', off: !kept || !d.selectedEntities().length }),
       c('props', 'Properties', () => { const on = !ed.propsShown; ed.showProps(on); window.api.showPane('props', on, true); }, { keys: 'Alt+Enter', on: ed.propsShown }),
-      c('delete', 'Delete', () => remove(ed), { keys: 'Delete', off: !has, danger: true }),
-      null,
-      c('all', 'Select all', () => d.select([...d.objects.values()].filter((o) => ed.isVisible(o.uid) && !ed.isLocked(o.uid) && (o.kind === 'entity' || o.parent === WORLD)).map((o) => o.uid)), { keys: 'Ctrl+A' }),
-      c('same', 'Select same kind', () => selectSame(ed), { keys: 'Shift+N', off: !has }),
-      c('rest', 'Select everything else', () => pickOthers(ed, 'rest'), { off: !has, find: 'invert opposite selection' }),
-      c('touching', 'Select touching', () => pickOthers(ed, 'touch'), { off: !has, find: 'overlapping next to neighbors' }),
-      c('inside', 'Select inside', () => pickOthers(ed, 'in'), { off: !has, find: 'contained within' }),
-      c('wired', 'Select connected', () => pickOthers(ed, 'wired'), { off: !d.selectedEntities().length, find: 'linked outputs targets logic' }),
-      c('none', 'Clear selection', () => d.select([]), { keys: 'Shift+Q', off: !has }),
-      c('ignore', 'Select whole groups', () => ed.set('groups', !ed.prefs.groups), { keys: 'Ctrl+W', on: ed.prefs.groups }),
       null,
       c('group', 'Group', () => group(ed), { keys: 'Ctrl+G', off: d.selection.size < 2 }),
-      c('ungroup', 'Ungroup', () => ungroup(ed), { keys: 'Ctrl+U', off: !has }),
+      c('ungroup', 'Ungroup', () => ungroup(ed), { keys: 'Ctrl+U', off: ![...d.selection].some((x) => d.objects.get(x)?.ed.group !== undefined) }),
+    ],
+    Select: [
+      c('all', 'Select all', () => d.select([...d.objects.values()].filter((o) => ed.isVisible(o.uid) && !ed.isLocked(o.uid) && (o.kind === 'entity' || o.parent === WORLD)).map((o) => o.uid)), { keys: 'Ctrl+A', find: 'select' }),
+      c('rest', 'Select everything else', () => pickOthers(ed, 'rest'), { off: !has, find: 'select invert opposite selection' }),
+      c('before', 'Previous selection', () => ed.lastSelection(), { keys: 'Alt+Q', off: !ed.hadSelection, find: 'select previous last selection back' }),
+      c('none', 'Clear selection', () => d.select([]), { keys: 'Shift+Q', off: !has, find: 'deselect clear selection' }),
+      null,
+      c('same', 'Select same kind', () => selectSame(ed), { keys: 'Shift+N', off: !has, find: 'select', tip: 'Selects everything with the same class and model, or the same texture for brushes.' }),
+      c('touching', 'Select touching', () => pickOthers(ed, 'touch'), { off: !has, find: 'select overlapping next to neighbors' }),
+      c('inside', 'Select inside', () => pickOthers(ed, 'in'), { off: !has, find: 'select contained within' }),
+      c('wired', 'Select connected', () => pickOthers(ed, 'wired'), { off: !d.selectedEntities().length, find: 'select linked outputs targets logic', tip: 'Selects the entities that send outputs to the selection or get them from it.' }),
+      null,
+      c('ignore', 'Select whole groups', () => ed.set('groups', !ed.prefs.groups), { keys: 'Ctrl+W', on: ed.prefs.groups, find: 'select groups', tip: 'When on, clicking one part of a group selects all of it.' }),
+      null,
+      c('hide', 'Hide selection', () => ed.hide(d.leaves()), { keys: 'H', off: !has }),
+      c('hideo', 'Hide everything else', () => { const s = new Set(d.leaves()); for (const e of d.selectedEntities()) s.add(e.uid); ed.hide([...d.objects.keys()].filter((u) => !s.has(u))); }, { keys: 'Ctrl+H', off: !has }),
+      c('show', 'Show all hidden', () => ed.showAll(), { keys: 'U', off: !ed.hidden.size && !ed.buried().length }),
+      c('lockit', 'Lock selection', () => { for (const u of d.selection) ed.locked.add(u); ed.say(`Locked ${d.selection.size}. Clicks now pass through.`); d.select([]); }, { keys: 'K', off: !has }),
+      c('unlock', 'Unlock all', () => { ed.locked.clear(); ed.notify(); }, { keys: 'Alt+K', off: !ed.locked.size }),
     ],
     Shape: [
-      c('attach', 'Attach to…', () => ed.ties.start(d.selectedEntities()), { off: !d.selectedEntities().length }),
+      c('hollow', 'Hollow…', () => ui.open({ id: 'hollow' }), { off: !solids, tip: 'Turns a solid brush into a room with walls.' }),
+      c('carve', 'Carve', () => doCarve(ed), { keys: 'Ctrl+Shift+C', off: !solids, tip: 'Cuts the shape of the selected brushes out of every brush they touch.' }),
+      c('hole', 'Cut hole to fit', () => holeFor(ed), { off: !has, find: 'door opening window wall doorway frame', tip: 'Opens the wall behind the selected door, window or frame.' }),
+      c('merge', 'Merge', () => doMerge(ed), { keys: 'Ctrl+J', off: d.selection.size < 2 || !solids, tip: 'Joins the selected brushes into one where the result stays a simple solid shape.' }),
+      c('bevel', 'Bevel…', () => ui.open({ id: 'bevel' }), { off: !solids, find: 'chamfer round edges corner' }),
+      c('tiles', 'Split into tiles…', () => ui.open({ id: 'tiles' }), { off: !solids, find: 'grid panels cut slice pieces', tip: 'Cuts brushes into even pieces.' }),
+      c('apply', 'Apply current texture', () => applyCurrent(ed), { keys: 'Shift+T', off: !solids && !ed.tools.face.faces.length }),
+      null,
+      c('round', 'Smooth into terrain curve', () => { const l = d.selectedSolids().filter((o) => o.sides.some((s) => s.disp)), r = subdivide(l); d.edit('Smooth into terrain curve', (t) => r.forEach((s) => t.set(s))); }, { off: !solids || !d.selectedSolids().some((o) => o.sides.some((s) => s.disp)), find: 'subdivide terrain round displacement', tip: 'Rounds sharp corners between pieces of terrain.' }),
+      c('sew', 'Sew terrain', () => { const l = [...(solids ? d.selectedSolids() : d.objects.values())].filter((o): o is Solid => o.kind === 'solid' && o.sides.some((s) => s.disp)), r = sew(l); if (r.length) d.edit('Sew terrain', (t) => r.forEach((s) => t.set(s))); ed.say(r.length ? 'Terrain edges joined.' : 'No open edges found.'); }, { tip: 'Closes the gaps between pieces of terrain that sit side by side.' }),
+      null,
+      c('tie', 'Turn into entity', () => tieToEntity(ed), { keys: 'Ctrl+T', off: !solids, tip: 'Makes one entity out of the selected brushes, such as a door or a trigger.' }),
+      c('world', 'Move to world', () => toWorld(ed), { keys: 'Ctrl+Shift+W', off: !d.selectedEntities().some((e) => d.kids.has(e.uid)), tip: 'Turns the brushes of an entity back into plain walls and floors.' }),
+      c('attach', 'Attach to…', () => ed.ties.start(d.selectedEntities()), { off: !d.selectedEntities().length, tip: 'Makes the selection follow another entity when it moves.' }),
       c('detach', 'Detach', () => ed.ties.set(d.selectedEntities().map((e) => e.uid), null), { off: !d.selectedEntities().some((e) => keyOf(e, 'parentname')) }),
       null,
-      c('tie', 'Turn into entity', () => tieToEntity(ed), { keys: 'Ctrl+T', off: !solids }),
-      c('world', 'Move to world', () => toWorld(ed), { keys: 'Ctrl+Shift+W', off: !d.selectedEntities().some((e) => d.kids.has(e.uid)) }),
-      c('saveprefab', 'Save as prefab…', () => ui.open({ id: 'saveprefab' }), { off: !has }),
-      c('prop', 'Turn into prop…', () => ui.open({ id: 'prop' }), { off: !solids, find: 'propper model mdl static brush convert' }),
-      c('unprop', 'Turn prop into brushes', () => void unprop(ed), { off: !d.selectedEntities().some(isProp), find: 'propper model brushes back' }),
-      c('instance', 'Make instance…', () => void makeInstance(ed), { off: !has }),
-      c('collapse', 'Collapse instance', () => void collapseInstances(ed), { off: !d.selectedEntities().some((e) => classOf(e) === 'func_instance'), find: 'explode expand unpack' }),
-      null,
-      c('round', 'Smooth into terrain curve', () => { const l = d.selectedSolids().filter((o) => o.sides.some((s) => s.disp)), r = subdivide(l); d.edit('Smooth into terrain curve', (t) => r.forEach((s) => t.set(s))); }, { off: !solids || !d.selectedSolids().some((o) => o.sides.some((s) => s.disp)), find: 'subdivide terrain round displacement' }),
-      c('sew', 'Sew terrain', () => { const l = [...(solids ? d.selectedSolids() : d.objects.values())].filter((o): o is Solid => o.kind === 'solid' && o.sides.some((s) => s.disp)), r = sew(l); if (r.length) d.edit('Sew terrain', (t) => r.forEach((s) => t.set(s))); ed.say(r.length ? 'Terrain edges joined.' : 'No open edges found.'); }),
-      c('hollow', 'Hollow…', () => ui.open({ id: 'hollow' }), { off: !solids }),
-      c('carve', 'Carve', () => doCarve(ed), { keys: 'Ctrl+Shift+C', off: !solids }),
-      c('hole', 'Cut a hole for it', () => holeFor(ed), { off: !has, find: 'door opening window wall doorway frame' }),
-      c('merge', 'Merge', () => doMerge(ed), { keys: 'Ctrl+J', off: d.selection.size < 2 || !solids }),
-      c('bevel', 'Bevel…', () => ui.open({ id: 'bevel' }), { off: !solids, find: 'chamfer round edges corner' }),
-      c('tiles', 'Split into tiles…', () => ui.open({ id: 'tiles' }), { off: !solids, find: 'grid panels cut slice pieces' }),
-      null,
+      c('prop', 'Turn into prop…', () => ui.open({ id: 'prop' }), { off: !solids, find: 'propper model mdl static brush convert', tip: 'Makes a model out of the selected brushes. The game draws models faster.' }),
+      c('unprop', 'Turn prop into brushes', () => void unprop(ed), { off: !d.selectedEntities().some(isProp), find: 'propper model brushes back', tip: 'Makes brushes again out of a model that was made from brushes.' }),
+      c('saveprefab', 'Save as prefab…', () => ui.open({ id: 'saveprefab' }), { off: !has, tip: 'Keeps the selection in the Prefabs list, to place again in any map.' }),
+      c('instance', 'Make instance…', () => void makeInstance(ed), { off: !has, tip: 'Moves the selection into a map file of its own, which can be placed many times. Changing that file changes every copy.' }),
+      c('collapse', 'Collapse instance', () => void collapseInstances(ed), { off: !d.selectedEntities().some((e) => classOf(e) === 'func_instance'), find: 'explode expand unpack', tip: 'Puts what is inside the instance into this map, so you can edit it here.' }),
+    ],
+    Arrange: [
       c('transform', 'Transform…', () => ui.open({ id: 'transform' }), { keys: 'Ctrl+M', off: !has }),
-      c('aim', 'Point at…', () => ui.open({ id: 'aim', arg: aimable(ed) }), { off: !has || !aimable(ed), find: 'aim face direction angles arrow rotate' }),
+      c('aim', 'Point at…', () => ui.open({ id: 'aim', arg: aimable(ed) }), { off: !has || !aimable(ed), find: 'aim face direction angles arrow rotate', tip: 'Turns the selection so its front faces a spot you choose.' }),
+      c('mirror', 'Mirror…', () => ui.open({ id: 'mirror' }), { off: !has, find: 'symmetry copy reflect other side', tip: 'Makes a mirrored copy, or mirrors the selection itself.' }),
+      c('vary', 'Random changes…', () => ui.open({ id: 'vary' }), { off: !has, find: 'randomize scatter jitter vary turn', tip: 'Turns and moves each selected thing by a random amount.' }),
+      null,
       c('rotl', 'Turn left', () => act('Rotate', rotation(axis(), 90))(), { keys: 'Ctrl+[', off: !has }),
       c('rotr', 'Turn right', () => act('Rotate', rotation(axis(), -90))(), { keys: 'Ctrl+]', off: !has }),
       c('flipx', 'Flip on X', act('Flip', scaling([-1, 1, 1])), { keys: 'Ctrl+L', off: !has }),
       c('flipy', 'Flip on Y', act('Flip', scaling([1, -1, 1])), { keys: 'Ctrl+I', off: !has }),
       c('flipz', 'Flip on Z', act('Flip', scaling([1, 1, -1])), { off: !has }),
-      c('mirror', 'Mirror…', () => ui.open({ id: 'mirror' }), { off: !has, find: 'symmetry copy reflect other side' }),
-      c('vary', 'Random changes…', () => ui.open({ id: 'vary' }), { off: !has, find: 'randomize scatter jitter vary turn' }),
-      c('drop', 'Drop to floor', () => drop(ed), { keys: 'End', off: !has }),
-      c('raise', 'Raise to ceiling', () => drop(ed, true), { keys: 'Home', off: !has }),
-      c('fall', ed.falling.on ? 'Stop falling' : 'Let fall', () => { if (ed.falling.on) ed.falling.stop(true); else void ed.falling.start(); }, { keys: 'Shift+End', off: !has && !ed.falling.on }),
-      c('snap', 'Snap to grid', () => { const b = ed.bounds(d.selection); applyTransform(ed, translation(b.min.map((v) => Math.round(v / ed.prefs.grid) * ed.prefs.grid - v) as Vec3), 'Snap to grid'); }, { keys: 'Ctrl+B', off: !has }),
-      c('snapeach', 'Snap each to grid', () => moveUnits(ed, 'Snap each to grid', (l) => l.map(({ box }) => box.min.map((v) => Math.round(v / ed.prefs.grid) * ed.prefs.grid - v) as Vec3)), { keys: 'Ctrl+Shift+B', off: !has }),
       null,
-      c('lock', 'Texture lock', () => { ed.set('lock', !ed.prefs.lock); ed.say(ed.prefs.lock ? 'Texture lock is on.' : 'Texture lock is off.'); }, { keys: 'Shift+L', on: ed.prefs.lock }),
-      c('apply', 'Apply current texture', () => applyCurrent(ed), { keys: 'Shift+T', off: !solids && !ed.tools.face.faces.length }),
+      c('drop', 'Drop to floor', () => drop(ed), { keys: 'End', off: !has }),
+      c('lay', 'Drop and tilt to ground', () => lay(ed), { keys: 'Shift+End', off: !has, find: 'align tilt slope surface drop', tip: 'Puts the selection on what is below it, tilted to match the slope.' }),
+      c('fall', ed.falling.on ? 'Stop falling' : 'Drop with physics', () => { if (ed.falling.on) ed.falling.stop(true); else void ed.falling.start(); }, { keys: 'Ctrl+End', off: !has && !ed.falling.on, find: 'let fall simulate physics', tip: 'Lets the selected props fall and settle, then keeps them where they landed.' }),
+      c('raise', 'Raise to ceiling', () => drop(ed, true), { keys: 'Home', off: !has }),
+      null,
+      c('snap', 'Snap to grid', () => { const b = ed.bounds(d.selection); applyTransform(ed, translation(b.min.map((v) => Math.round(v / ed.prefs.grid) * ed.prefs.grid - v) as Vec3), 'Snap to grid'); }, { keys: 'Ctrl+B', off: !has }),
+      c('snapeach', 'Snap each to grid', () => moveUnits(ed, 'Snap each to grid', (l) => l.map(({ box }) => box.min.map((v) => Math.round(v / ed.prefs.grid) * ed.prefs.grid - v) as Vec3)), { keys: 'Ctrl+Shift+B', off: !has, tip: 'Moves every selected thing to the grid by itself, instead of all together.' }),
+      c('lock', 'Texture lock', () => { ed.set('lock', !ed.prefs.lock); ed.say(ed.prefs.lock ? 'Texture lock is on.' : 'Texture lock is off.'); }, { keys: 'Shift+L', on: ed.prefs.lock, quiet: true }),
     ],
     Tools: [
       ...(Object.keys(TOOL_NAMES) as (keyof typeof TOOL_NAMES)[]).filter((t) => t !== 'barrier' || ed.lib.hasMaterial('effects/fizzler_center')).map((t) => c('tool-' + t, TOOL_NAMES[t], () => ed.setTool(t), { keys: tk[t] || undefined, on: ed.tool.id === t, find: 'tool' })),
@@ -321,6 +355,7 @@ export function commands(ed: Editor, ui: Ui) {
       null,
       c('texbrowse', 'Texture browser…', () => ui.open({ id: 'materials', arg: { value: ed.prefs.material, onPick: (m: string) => ed.useMaterial(m) } }), { keys: 'Alt+F8' }),
       c('modbrowse', 'Model browser…', () => ui.open({ id: 'models', arg: { value: ed.tools.entity.model, onPick: (m: string) => placeModel(ed, m) } }), { keys: 'Ctrl+Shift+M' }),
+      c('effectbrowse', 'Particle browser…', () => ui.open({ id: 'effects', arg: { value: ed.tools.entity.effect, onPick: (s: string) => { ed.set('entClass', 'info_particle_system'); ed.setTool('entity'); ed.tools.entity.effect = s; ed.say('Click where the effect should be.'); } } }), { find: 'effects smoke sparks particle system' }),
       c('soundbrowse', 'Sound browser…', () => ui.open({ id: 'sounds', arg: { value: ed.tools.entity.sound, onPick: (s: string) => { ed.set('entClass', 'ambient_generic'); ed.setTool('entity'); ed.tools.entity.sound = s; ed.say('Click where the sound should come from.'); } } })),
       null,
       c('replace', 'Replace…', () => ui.open({ id: 'replace' }), { find: 'material texture text find entity', keys: 'Ctrl+Shift+R' }),
@@ -333,36 +368,28 @@ export function commands(ed: Editor, ui: Ui) {
     View: [
       layout('single', '3D only'), layout('split', '3D and one flat view'), layout('four', 'Four views'),
       c('prefabs', 'Prefabs', () => ed.set('tray', { ...ed.prefs.tray, open: !ed.prefs.tray.open }), { keys: 'Ctrl+Shift+D', on: ed.prefs.tray.open }),
-      null,
       c('big', 'Fill the window with this view', () => ed.toggleBig(), { keys: 'Shift+Z', on: !!ed.big }),
       ...([['top', 'F2'], ['side', 'F3'], ['front', 'F4']] as const).map(([k, key]) => c('to-' + k, `Show ${VIEW_NAMES[k].toLowerCase()}`, () => ed.setKind(ed.hover?.vp ?? ed.active, k), { keys: key, quiet: true })),
       null,
       c('center', 'Center flat views on selection', () => ed.centerFlats(), { keys: 'Ctrl+E' }),
       c('center3', 'Center 3D view on selection', () => ed.center3D(), { keys: 'Ctrl+Shift+E' }),
       c('frame', 'Zoom to selection', () => ed.frameSelection(), { quiet: true }),
-      ...SHADES.map(([k, n]) => c('shade-' + k, n, () => { const v = ed.hover?.vp ?? ed.active; if (v.flat && !ed.shown.some((x) => !x.flat)) { ed.setKind(v, '3d'); return; } const t = v.flat ? ed.shown.find((x) => !x.flat)! : v; ed.setShade(t, ed.shadeOf(t) !== k ? k : k === 'lit' ? 'textured' : k === 'wire' ? 'lit' : k); }, { on: ed.shadeOf(ed.hover && !ed.hover.vp.flat ? ed.hover.vp : ed.eyes) === k, keys: k === 'textured' ? 'F5' : k === 'lit' ? 'Shift+F5' : k === 'wire' ? 'Shift+K' : undefined })),
-      null,
-      ...PREVIEWS.map(([k, n]) => c('see-' + k, n, () => ed.set('previews', { ...ed.prefs.previews, [k]: !ed.prefs.previews[k] }), { on: ed.prefs.previews[k] })),
-      null,
-      c('savepic', 'Save a picture…', () => void savePicture(ed), { find: 'screenshot image photo export' }),
       c('fly', 'Fly with the mouse', () => ed.toggleFly(), { keys: 'Z' }),
+      null,
+      c('look', 'Show and hide…', () => ui.open({ id: 'look' }), { find: 'visible display dev textures tool triggers props filter' }),
       c('grid', 'Grid', () => ed.set('showGrid', !ed.prefs.showGrid), { on: ed.prefs.showGrid, keys: 'Shift+R' }),
-      c('grid3', 'Grid in the 3D view', () => ed.set('grid3', !ed.prefs.grid3), { on: ed.prefs.grid3 }),
-      c('marker', 'Directions in the 3D view', () => ed.set('marker', !ed.prefs.marker), { on: ed.prefs.marker, find: 'axis gizmo xyz compass position' }),
       c('reference', 'Reference picture…', () => ui.open({ id: 'reference' }), { off: !ed.path, on: !!ed.tracing.now, find: 'image background blueprint sketch trace layout' }),
-      c('names', 'Names in flat views', () => ed.set('names', !ed.prefs.names), { on: ed.prefs.names }),
-      c('around', 'Map around an open instance', () => { ed.set('around', !ed.prefs.around); void ed.showAround(); }, { on: ed.prefs.around, quiet: !ed.parent }),
-      c('shownotes', 'Notes', () => ed.set('showNotes', !ed.prefs.showNotes), { on: ed.prefs.showNotes }),
-      c('helpers', 'Ranges and cones', () => ed.set('helpers', !ed.prefs.helpers), { on: ed.prefs.helpers }),
-      c('linelinks', 'Output lines', () => ed.set('showLinks', !ed.prefs.showLinks), { on: ed.prefs.showLinks }),
-      null,
-      c('hide', 'Hide selection', () => ed.hide(d.leaves()), { keys: 'H', off: !has }),
-      c('hideo', 'Hide everything else', () => { const s = new Set(d.leaves()); for (const e of d.selectedEntities()) s.add(e.uid); ed.hide([...d.objects.keys()].filter((u) => !s.has(u))); }, { keys: 'Ctrl+H', off: !has }),
-      c('show', 'Show all hidden', () => ed.showAll(), { keys: 'U', off: !ed.hidden.size && !ed.buried().length }),
-      c('lockit', 'Lock selection', () => { for (const u of d.selection) ed.locked.add(u); ed.say(`Locked ${d.selection.size}. Clicks now pass through.`); d.select([]); }, { keys: 'K', off: !has }),
-      c('unlock', 'Unlock all', () => { ed.locked.clear(); ed.notify(); }, { keys: 'Alt+K', off: !ed.locked.size }),
-      null,
-      ...HIDES.map(([k, n]) => c('f-' + k, n, () => ed.set('hide', ed.prefs.hide.includes(k) ? ed.prefs.hide.filter((x) => x !== k) : [...ed.prefs.hide, k]), { on: !ed.prefs.hide.includes(k), find: k === 'tools' ? 'hide show dev developer nodraw clip hint' : 'hide show' })),
+      c('savepic', 'Save a picture…', () => void savePicture(ed), { find: 'screenshot image photo export' }),
+      ...SHADES.map(([k, n]) => c('shade-' + k, n, () => { const v = ed.hover?.vp ?? ed.active; if (v.flat && !ed.shown.some((x) => !x.flat)) { ed.setKind(v, '3d'); return; } const t = v.flat ? ed.shown.find((x) => !x.flat)! : v; ed.setShade(t, ed.shadeOf(t) !== k ? k : k === 'lit' ? 'textured' : k === 'wire' ? 'lit' : k); }, { on: ed.shadeOf(ed.hover && !ed.hover.vp.flat ? ed.hover.vp : ed.eyes) === k, keys: k === 'textured' ? 'F5' : k === 'lit' ? 'Shift+F5' : k === 'wire' ? 'Alt+F5' : undefined, quiet: true })),
+      ...PREVIEWS.map(([k, n]) => c('see-' + k, n, () => ed.set('previews', { ...ed.prefs.previews, [k]: !ed.prefs.previews[k] }), { on: ed.prefs.previews[k], quiet: true })),
+      c('grid3', 'Grid in the 3D view', () => ed.set('grid3', !ed.prefs.grid3), { on: ed.prefs.grid3, quiet: true }),
+      c('marker', 'Directions in the 3D view', () => ed.set('marker', !ed.prefs.marker), { on: ed.prefs.marker, find: 'axis gizmo xyz compass position', quiet: true }),
+      c('names', 'Names in flat views', () => ed.set('names', !ed.prefs.names), { on: ed.prefs.names, quiet: true }),
+      c('around', 'Map around an open instance', () => { ed.set('around', !ed.prefs.around); void ed.showAround(); }, { on: ed.prefs.around, quiet: true }),
+      c('shownotes', 'Notes', () => ed.set('showNotes', !ed.prefs.showNotes), { on: ed.prefs.showNotes, quiet: true }),
+      c('helpers', 'Ranges and cones', () => ed.set('helpers', !ed.prefs.helpers), { on: ed.prefs.helpers, quiet: true }),
+      c('linelinks', 'Output lines', () => ed.set('showLinks', !ed.prefs.showLinks), { on: ed.prefs.showLinks, quiet: true }),
+      ...HIDES.map(([k, n]) => c('f-' + k, n, () => ed.set('hide', ed.prefs.hide.includes(k) ? ed.prefs.hide.filter((x) => x !== k) : [...ed.prefs.hide, k]), { on: !ed.prefs.hide.includes(k), find: k === 'tools' ? 'hide show dev developer nodraw clip hint' : 'hide show', quiet: true })),
     ],
     Map: [
       c('playhere', 'Play from here', () => { ed.set('compile', { ...ed.prefs.compile, run: true, here: true }); ui.open({ id: 'compile' }); }, { keys: 'Shift+F9' }),
@@ -373,10 +400,10 @@ export function commands(ed: Editor, ui: Ui) {
       null,
       c('limits', 'Limits', () => ui.open({ id: 'limits' }), { find: 'budget max brushes entities count statistics' }),
       c('mapprops', 'Map properties', () => { ed.setTool('select'); d.select([]); ed.showProps(true); }),
-      c('links', 'Connections', () => ed.set('panel', 'links')),
-      c('project', 'Project files', () => ed.set('panel', 'files'), { keys: 'Ctrl+Shift+P' }),
+      c('links', 'Connections', () => ed.set('panel', 'links'), { quiet: true }),
+      c('project', 'Project files', () => ed.set('panel', 'files'), { keys: 'Ctrl+Shift+P', quiet: true }),
       c('graph', 'Connection graph', () => { const on = !ed.graph; ed.showGraph(on); }, { keys: 'Ctrl+Shift+I', on: ed.graph }),
-      c('problems', 'Problems', () => ed.set('panel', 'problems'), { keys: 'Alt+P' }),
+      c('problems', 'Problems', () => ed.set('panel', 'problems'), { keys: 'Alt+P', quiet: true }),
       c('copyview', 'Copy view position', () => { const v = ed.eyes, r = (x: number) => Math.round(x * 100) / 100; void window.api.copy(`setpos ${v.eye.map(r).join(' ')}; setang ${r(v.pitch)} ${r(((v.yaw + 180) % 360 + 360) % 360 - 180)} 0`); ed.say('Copied. Paste it into the game console.'); }),
       c('goto', 'Go to number or place…', () => ui.open({ id: 'goto' }), { keys: 'Ctrl+Shift+G' }),
       null,
@@ -416,9 +443,9 @@ export function duplicate(ed: Editor) {
 }
 /** Puts the current texture on the picked faces, or on every face of the selected brushes. */
 export function applyCurrent(ed: Editor) {
-  const m = ed.prefs.material, f = ed.tools.face; if (ed.tool.id === 'face' && f.faces.length) { f.edit('Apply material', (s) => ({ ...s, material: m })); ed.useMaterial(m); return; }
+  const m = ed.prefs.material, f = ed.tools.face; if (ed.tool.id === 'face' && f.faces.length) { f.edit('Apply texture', (s) => ({ ...s, material: m })); ed.useMaterial(m); return; }
   const l = ed.doc.selectedSolids(); if (!l.length) { ed.say('Select some brushes first.', true); return; }
-  ed.doc.edit('Apply material', (t) => { for (const s of l) t.set({ ...s, sides: s.sides.map((x) => ({ ...x, material: m })) }); }); ed.useMaterial(m);
+  ed.doc.edit('Apply texture', (t) => { for (const s of l) t.set({ ...s, sides: s.sides.map((x) => ({ ...x, material: m })) }); }); ed.useMaterial(m);
 }
 function placeModel(ed: Editor, model: string) { if (!/^prop_/i.test(ed.prefs.entClass)) ed.set('entClass', 'prop_static'); ed.setTool('entity'); ed.tools.entity.model = model; ed.say('Click where it should go.'); }
 

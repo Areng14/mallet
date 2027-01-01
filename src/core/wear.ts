@@ -1,4 +1,5 @@
-import { classOf, type Entity, keyOf, type Obj } from './model';
+import { classOf, type Entity, keyOf, type Obj, withKey } from './model';
+import type { Told } from './start';
 
 type Keys = Pick<Entity, 'keys'>;
 const num = (e: Keys, k: string) => parseInt(keyOf(e, k) ?? '', 10) || 0, P = 'models/props/', CUBES = /(^|\/)(metal_box|reflection_cube|mp_ball|underground_weighted_cube)(\.mdl)?$/i;
@@ -19,6 +20,14 @@ export function wearOf(e: Keys, def?: string): { path?: string; skin: number; an
   if (c === 'prop_testchamber_door') return { path: P + 'portal_door_combined.mdl', skin: 0, anim: 'idleclose' };
   const anim = /^prop_dynamic(_override|_glow)?$/.test(c) ? keyOf(e, 'DefaultAnim')?.trim() : undefined;
   return { path, skin, anim: anim || undefined, hold: keyOf(e, 'HoldAnimation') === '1' };
+}
+
+/** A prop as the map's own logic leaves it when it starts. One that was told to play something once holds the end of it, unless it has something to go back to. */
+export function begun(e: Entity, t: Told | undefined): Entity {
+  if (!t) return e; let o = e; if (t.skin !== undefined) o = withKey(o, 'skin', String(t.skin)); if (t.body !== undefined) o = withKey(o, 'body', String(t.body));
+  if (!/^prop_dynamic(_override|_glow)?$/i.test(classOf(e)) || !(t.anim || t.usual)) return o;
+  const usual = t.usual ?? keyOf(e, 'DefaultAnim')?.trim(), once = t.anim && (!usual || keyOf(e, 'HoldAnimation') === '1');
+  return withKey(withKey(o, 'DefaultAnim', (once ? t.anim : usual)!), 'HoldAnimation', once ? '1' : '0');
 }
 
 const HIDES = /^(func_brush|prop_dynamic|prop_dynamic_override|prop_dynamic_glow|func_monitor|func_illusionary)$/, LIT = /^(env_sprite|env_glow|env_sprite_oriented|env_beam|env_laser)$/;

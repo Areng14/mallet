@@ -2,11 +2,13 @@ import { anglesOf, type Doc, originOf } from './doc';
 import { type EntClass, type Fgd, isBrushClass } from './fgd';
 import { anglesToMat, cross, dot, len, norm, type Vec3, vecStr } from './math';
 import { classOf, type Entity, keyOf, type Solid, withKey, WORLD } from './model';
+import { type MadeFor, misfit } from './propuse';
+import { paintReady, paints, readyPaint } from './paintmap';
 import { isOverlay, readOverlay, under, writeOverlay } from './overlay';
 import { fixAxes, geoOf } from './solid';
 
 export interface Problem { level: 'error' | 'warning'; text: string; uids: number[]; fix?: { name: string; run: () => void }; /** The script it is in, and where. */ open?: { path: string; at: number } }
-export interface CheckEnv { fgd: Fgd | null; hasMaterial(name: string): boolean; hasModel(name: string): boolean; missingInstance(file: string): boolean }
+export interface CheckEnv { fgd: Fgd | null; hasMaterial(name: string): boolean; hasModel(name: string): boolean; missingInstance(file: string): boolean; /** Whether an instance has something in it that makes paint. */ paintsInside?(file: string): boolean; /** What a model is made for, once it is loaded. */ madeFor?(model: string): MadeFor | undefined }
 
 /** Wall devices whose front looks along their angles. */
 const FRONTED = /^(prop_indicator_panel|env_portal_laser|prop_laser_catcher|prop_wall_projector|prop_tractor_beam)$/i;
@@ -39,6 +41,10 @@ export function findProblems(d: Doc, env: CheckEnv): Problem[] {
       if (c === 'func_instance' && n) fixups.push(n);
     }
   }
+  if (!paintReady(d.meta.world)) {
+    const l = ents.filter((e) => paints(e) || (/^func_instance$/i.test(classOf(e)) && !!env.paintsInside?.(keyOf(e, 'file') ?? '')));
+    if (l.length) out.push({ level: 'error', text: 'Paint is off in the map properties, so the game can close when paint flies.', uids: l.map((e) => e.uid), fix: { name: 'Turn on', run: () => d.edit('Turn on paint', (t) => { t.meta = { ...t.meta, world: readyPaint(t.meta.world) }; }) } });
+  }
   const lays = ents.filter(isOverlay);
   if (lays.length) {
     const ids = new Set<number>(); for (const s of solids) for (const x of s.sides) ids.add(x.id);
@@ -55,6 +61,7 @@ export function findProblems(d: Doc, env: CheckEnv): Problem[] {
   const twice = doubles(d, solids, ents); if (twice.length) out.push({ level: 'warning', text: twice.length === 1 ? 'Something lies exactly on top of its own copy.' : `${twice.length} things lie exactly on top of their own copies.`, uids: twice, fix: { name: twice.length === 1 ? 'Delete the copy' : 'Delete the copies', run: () => d.edit('Delete doubles', (t) => twice.forEach((u) => t.remove(u))) } });
   for (const [m, u] of badMat) out.push({ level: 'warning', text: `Material not found: ${m}`, uids: u });
   if (dupes.length) out.push({ level: 'warning', text: `${dupes.length} objects share an id with another object.`, uids: dupes, fix: { name: 'Renumber', run: () => d.edit('Renumber ids', (t) => dupes.forEach((u) => { const o = t.get(u); if (o) t.set({ ...o, id: d.nextId++ }); })) } });
+  const wrong = new Map<string, { why: string; use: string; cls: string; label: string; uids: number[] }>();
   let walls: Solid[] | null = null; const cls = (e: Entity): EntClass | undefined => env.fgd?.classes.get(classOf(e).toLowerCase());
   for (const e of ents) {
     const c = cls(e), n = classOf(e), label = keyOf(e, 'targetname') ? `${keyOf(e, 'targetname')} (${n})` : n;
@@ -70,6 +77,8 @@ export function findProblems(d: Doc, env: CheckEnv): Problem[] {
     }
     const model = keyOf(e, 'model');
     if (model && /\.mdl$/i.test(model) && !env.hasModel(model)) { const k = model.toLowerCase(); (badModel.get(k) ?? badModel.set(k, []).get(k)!).push(e.uid); }
+    const made = model && /^prop_(static|dynamic|physics)$/i.test(n) ? env.madeFor?.(model) : undefined, bad = made && misfit(n, made);
+    if (bad) { const k = `${n.toLowerCase()} ${bad.use} ${bad.why}`, l = wrong.get(k); if (l) l.uids.push(e.uid); else wrong.set(k, { ...bad, cls: n, label, uids: [e.uid] }); }
     for (const o of e.outputs) {
       const t = o.target.toLowerCase().trim();
       if (!t) { out.push({ level: 'warning', text: `${label}: ${o.name} has no target.`, uids: [e.uid] }); continue; }
@@ -83,6 +92,7 @@ export function findProblems(d: Doc, env: CheckEnv): Problem[] {
         out.push({ level: 'warning', text: `${label}: ${o.target} has no input named ${o.input || '(empty)'}.`, uids: [e.uid] });
     }
   }
+  for (const w of wrong.values()) out.push({ level: 'error', text: w.uids.length === 1 ? `The game removes ${w.label}, because ${w.why}.` : `The game removes ${w.uids.length} ${w.cls} entities, because ${w.why.replace('its model is', 'their models are')}.`, uids: w.uids, fix: { name: 'Change class', run: () => d.edit('Change prop class', (t) => { for (const u of w.uids) { const o = t.get(u); if (o?.kind === 'entity') t.set(withKey(o, 'classname', w.use)); } }) } });
   for (const [m, u] of badModel) out.push({ level: 'warning', text: `Model not found: ${m}`, uids: u });
   if (d.objects.size && !ents.some((e) => /^info_player|^info_coop_spawn/.test(classOf(e))) && !ents.some((e) => classOf(e) === 'func_instance')) out.push({ level: 'warning', text: 'There is no player start.', uids: [] });
   return out.sort((a, b) => (a.level === b.level ? 0 : a.level === 'error' ? -1 : 1));

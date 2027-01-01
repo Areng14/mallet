@@ -8,15 +8,17 @@ import { spotIn } from '../core/anim';
 import { rigid, splitParent, undoOf } from './attach';
 import { classOf, type Entity, keyOf, type Obj, type Side, type Solid, WORLD } from '../core/model';
 import { fillKey } from '../core/fill';
-import { startOf } from '../core/start';
-import { absent } from '../core/wear';
+import { type Screen, screensOf } from '../core/monitors';
+import { startOf, type Told } from '../core/start';
+import { absent, begun } from '../core/wear';
+import { moveCam } from './monitors';
 import { clipPoly, geoOf, raySolid, uvAt } from '../core/solid';
 import { type Wall, wallOf, Walls } from '../core/sweep';
 import { cornersOf, isOverlay, readOverlay } from '../core/overlay';
 import { Covers } from '../core/cover';
 import { lampOf, propFade, tintOf } from '../core/looks';
 import type { MapData } from '../core/vmf';
-import { areaLight, type Light, moveLight, readLight, readProjected, readSun, type Sun } from './lights';
+import { areaLight, type Drop, LAYER_DROP, type Light, moveLight, readLight, readProjected, readSun, type Sun } from './lights';
 import type { Library, ModelRes } from './library';
 import { rayModel } from './editor';
 import { bendsLaser, type PropHit, stopsLaser } from './laser';
@@ -105,9 +107,11 @@ function pushSolid(s: Solid, out: Map<string, Batch>, lines: Lines | null, color
 const rgb = (s: string | undefined, d: Vec3): Vec3 => { const v = (s ?? '').split(/\s+/).map(Number); return v.length >= 3 && v.every(Number.isFinite) ? [v[0] / 255, v[1] / 255, v[2] / 255] : d; };
 
 export interface Visual { model?: ModelRes; skin: number; sprite?: string; box: Box; mat: Mat; scale: Vec3 }
-interface Chunk { uids: Set<number>; dirty: boolean; group: THREE.Group }
-interface Bucket { /** The entity, when it moves along with what it is attached to. */ ride: number; model: ModelRes; skin: number; sel: boolean; cast: boolean; game: boolean; at: Map<number, { m: Mat; tint: Tint; fade?: [number, number] | null }[]>; dirty: boolean; meshes: THREE.InstancedMesh[] }
-interface Prefab { cubes: { at: Vec3; size: number }[]; batches: Map<string, THREE.BufferGeometry>; lines: THREE.BufferGeometry; models: { path: string; skin: number; mat: Mat; cast: boolean; tint: Tint; fade?: [number, number] | null; game: boolean; /** Set when lasers stop at it. */ stop?: { mdl: ModelRes['mdl']; catches: boolean; bends: boolean } }[]; lights: Light[]; /** World brushes, and brushes of any kind that glow. */ solids: { s: Solid; m: Mat }[]; glows: { s: Solid; m: Mat }[]; box: Box }
+interface Chunk { uids: Set<number>; dirty: boolean; group: THREE.Group; /** Brushes inside instances that are attached to an animated model there. */ hung?: { u: number; h: number; x: THREE.Object3D; m: THREE.Matrix4 }[] }
+interface Bucket { /** The entity, when it moves along with what it is attached to. */ ride: number; /** The same for a thing inside an instance: the instance, and which of its hangs. */ hang: { u: number; h: number } | null; model: ModelRes; skin: number; sel: boolean; cast: boolean; /** Leaves a shadow the way moving things do. */ drops: boolean; game: boolean; at: Map<number, { m: Mat; tint: Tint; fade?: [number, number] | null }[]>; dirty: boolean; meshes: THREE.InstancedMesh[] }
+/** Something in an instance that is attached to a model there: which model and point, and what that model hangs on itself. */
+interface Hang { on: number; point: string; base: number }
+interface Prefab { hangs: Hang[]; hung: { h: number; batches: Map<string, THREE.BufferGeometry> }[]; cubes: { at: Vec3; size: number }[]; batches: Map<string, THREE.BufferGeometry>; lines: THREE.BufferGeometry; models: { path: string; skin: number; mat: Mat; cast: boolean; drops: boolean; tint: Tint; hang: number; fade?: [number, number] | null; game: boolean; /** Set when lasers stop at it. */ stop?: { mdl: ModelRes['mdl']; catches: boolean; bends: boolean } }[]; lights: { l: Light; hang: number }[]; /** World brushes, and brushes of any kind that glow. */ solids: { s: Solid; m: Mat }[]; glows: { s: Solid; m: Mat }[]; box: Box }
 const SEL_LINE: Vec3 = [1, 0.36, 0.2];
 
 /** Mirrors the document as GPU geometry. Only the parts an edit touched are rebuilt. */
@@ -186,12 +190,12 @@ export class MapScene {
   }
 
   visual(e: Entity): Visual {
-    const c = this.lib.cls(classOf(e)), wear = this.lib.wear(e), at = originOf(e), scale = scaleOf(e);
+    const c = this.lib.cls(classOf(e)), wear = this.wear(e), at = originOf(e), scale = scaleOf(e);
     const rot = anglesToMat(anglesOf(e)), mat = compose(translation(at), scale.every((x) => x === 1) ? rot : compose(rot, [scale[0], 0, 0, 0, 0, scale[1], 0, 0, 0, 0, scale[2], 0]));
     const path = wear.name;
     const v: Visual = { skin: wear.skin, box: { min: [-8, -8, -8], max: [8, 8, 8] }, mat, scale };
     if (c?.size) v.box = { min: c.size[0], max: c.size[1] };
-    if (path && this.showModels) { const got = this.lib.model(path), m = got && this.lib.dress(got, bodyOf(e)); if (m && m.geos.length) { v.model = m; v.box = { min: m.mdl.min, max: m.mdl.max }; } }
+    if (path && this.showModels) { const got = this.lib.model(path), m = got && this.lib.dress(got, this.told.get(e.uid)?.body ?? bodyOf(e)); if (m && m.geos.length) { v.model = m; v.box = { min: m.mdl.min, max: m.mdl.max }; } }
     if (!v.model && c?.sprite) v.sprite = c.sprite;
     return v;
   }
@@ -211,32 +215,41 @@ export class MapScene {
     if (hit) return hit;
     const data = this.lib.instanceOf(this.mapPath, e);
     if (!data) return null;
-    const batches = new Map<string, Batch>(), lines = new Lines(), models: Prefab['models'] = [], lights: Light[] = [], solids: Prefab['solids'] = [], glows: Prefab['glows'] = [], cubes: Prefab['cubes'] = [], box = emptyBox();
+    const batches = new Map<string, Batch>(), lines = new Lines(), models: Prefab['models'] = [], lights: Prefab['lights'] = [], hangs: Hang[] = [], hung = new Map<number, Map<string, Batch>>(), solids: Prefab['solids'] = [], glows: Prefab['glows'] = [], cubes: Prefab['cubes'] = [], box = emptyBox();
     let waiting = false;
-    const eat = (d: MapData, m: Mat, depth: number) => {
+    const eat = (d: MapData, m: Mat, depth: number, over: number) => {
       const tints = new Map(d.objects.flatMap((o) => { const t = o.kind === 'entity' ? tintOf(o) : null; return t ? [[o.uid, t] as [number, Tint]] : []; }));
-      const gone = absent(d.objects, startOf(d.objects, () => null).on), fades = fadesOf(d.objects), covers = new Covers(), any = new Set<number>(); for (const o of d.objects) if (o.ed.shown) covers.set(o.uid, o, any);
+      const from = startOf(d.objects, () => null), told = this.begins ? from.told : new Map<number, Told>(), gone = absent(d.objects, from.on), fades = fadesOf(d.objects), covers = new Covers(), any = new Set<number>(); for (const o of d.objects) if (o.ed.shown) covers.set(o.uid, o, any);
+      const ties = this.ridersOf(d.objects, (e) => this.lib.wear(begun(e, told.get(e.uid))).name), slot = new Map<number, number>(), stands = new Map<number, number>(), hangOf = (u: number) => slot.get(u) ?? over;
+      for (const u of ties.keys()) { slot.set(u, hangs.length); hangs.push({ on: -1, point: '', base: over }); }
       const parts = new Set(d.objects.flatMap((o) => (o.kind === 'entity' && letsLight(o) ? [o.uid] : [])));
       for (const o of d.objects) {
         if (!o.ed.shown) continue;
-        if (o.kind === 'solid') { const g = geoOf(o); if (!g.valid) continue; const soft = parts.has(o.parent); if (!soft) solids.push({ s: o, m }); if (this.glowing(o)) glows.push({ s: o, m }); pushSolid(o, batches, lines, [0.55, 0.62, 0.78], m, tints.get(o.parent), soft, covers.of(o), (gone.has(o.parent) ? GONE : '') + fadeKey(fades.get(o.parent))); for (const v of g.verts) growBox(box, applyPoint(m, v)); continue; }
+        if (o.kind === 'solid') { const g = geoOf(o); if (!g.valid) continue; const soft = parts.has(o.parent); if (!soft) solids.push({ s: o, m }); if (this.glowing(o)) glows.push({ s: o, m }); const h = hangOf(o.parent); if (h >= 0 && !hung.has(h)) hung.set(h, new Map()); pushSolid(o, hung.get(h) ?? batches, lines, [0.55, 0.62, 0.78], m, tints.get(o.parent), soft, covers.of(o), (gone.has(o.parent) ? GONE : '') + fadeKey(fades.get(o.parent))); for (const v of g.verts) growBox(box, applyPoint(m, v)); continue; }
         const at = compose(m, compose(translation(originOf(o)), anglesToMat(anglesOf(o)))), f = keyOf(o, 'file');
-        if (classOf(o) === 'func_instance' && f && depth < 6) { const sub2 = this.lib.instanceOf(this.mapPath, o); if (sub2) eat(sub2, at, depth + 1); else if (sub2 === undefined) waiting = true; continue; }
-        const lamp = readLight(o) ?? readProjected(o);
-        if (lamp) lights.push(moveLight(lamp, m)); if (/^env_cubemap$/i.test(classOf(o))) cubes.push({ at: applyPoint(m, originOf(o)), size: Number(keyOf(o, 'cubemapsize')) || 0 });
-        const wear = this.lib.wear(o), path = wear.name;
-        if (path && /\.mdl(\||$)/i.test(path)) { const r = this.lib.model(path); if (r) { models.push({ path: bodyOf(o) ? `${path.replace(/\.mdl(?=\||$)/i, '')}#${bodyOf(o)}` : path, skin: wear.skin, mat: at, cast: castsShadow(o), tint: tints.get(o.uid) ?? null, fade: propFade(o), game: inGame(o, wear.path) && !gone.has(o.uid), stop: !gone.has(o.uid) && stopsLaser(o, classOf(o)) ? { mdl: r.mdl, catches: /^prop_laser_catcher$/i.test(classOf(o)), bends: bendsLaser(wear.path) } : undefined }); for (const q of boxCorners({ min: r.mdl.min, max: r.mdl.max })) growBox(box, applyPoint(at, q)); } else if (r === undefined) waiting = true; }
+        if (classOf(o) === 'func_instance' && f && depth < 6) { const sub2 = this.lib.instanceOf(this.mapPath, o); if (sub2) eat(sub2, at, depth + 1, hangOf(o.uid)); else if (sub2 === undefined) waiting = true; continue; }
+        const lamp = readLight(o, undefined, told.get(o.uid)) ?? readProjected(o, undefined, told.get(o.uid));
+        if (lamp) lights.push({ l: moveLight(lamp, m), hang: hangOf(o.uid) }); if (/^env_cubemap$/i.test(classOf(o))) cubes.push({ at: applyPoint(m, originOf(o)), size: Number(keyOf(o, 'cubemapsize')) || 0 });
+        const t = told.get(o.uid), wear = this.lib.wear(begun(o, t)), path = wear.name, body = t?.body ?? bodyOf(o);
+        if (path && /\.mdl(\||$)/i.test(path)) { const r = this.lib.model(path); if (r) { stands.set(o.uid, models.length); models.push({ hang: hangOf(o.uid), path: body ? `${path.replace(/\.mdl(?=\||$)/i, '')}#${body}` : path, skin: t?.skin ?? wear.skin, mat: at, cast: castsShadow(o), drops: dropsShadow(o) && !gone.has(o.uid), tint: tints.get(o.uid) ?? null, fade: propFade(o), game: inGame(o, wear.path) && !gone.has(o.uid), stop: !gone.has(o.uid) && stopsLaser(o, classOf(o)) ? { mdl: r.mdl, catches: /^prop_laser_catcher$/i.test(classOf(o)), bends: bendsLaser(wear.path) } : undefined }); for (const q of boxCorners({ min: r.mdl.min, max: r.mdl.max })) growBox(box, applyPoint(at, q)); } else if (r === undefined) waiting = true; }
         else growBox(box, applyPoint(m, originOf(o)));
       }
+      for (const [u, t] of ties) { const h = hangs[slot.get(u)!]; h.point = t.point; h.on = stands.get(t.p) ?? -1; h.base = hangOf(t.p); }
     };
-    eat(data, IDENT, 0);
+    eat(data, IDENT, 0, -1);
     const lg = new THREE.BufferGeometry();
     lg.setAttribute('position', new THREE.Float32BufferAttribute(lines.pos, 3)); lg.setAttribute('color', new THREE.Float32BufferAttribute(lines.col, 3));
-    const p: Prefab = { batches: new Map([...batches].map(([n, b]) => [n, b.geo()])), lines: lg, models, lights, solids, glows, cubes, box };
+    const p: Prefab = { hangs, hung: [...hung].map(([h, l]) => ({ h, batches: new Map([...l].map(([n, b]) => [n, b.geo()])) })), batches: new Map([...batches].map(([n, b]) => [n, b.geo()])), lines: lg, models, lights, solids, glows, cubes, box };
     if (!waiting) this.prefabs.set(k, p);
     return p;
   }
 
+  private screensAt = -1; private screenList: Screen[] = [];
+  /** Every monitor that shows a camera. Cameras follow a drag, and whatever they are attached to. */
+  screens(): Screen[] {
+    if (this.screensAt !== this.shape) { this.screensAt = this.shape; this.screenList = screensOf([...this.doc.objects.values()].map((o) => this.doc.shown(o.uid) ?? o), (e) => this.lib.instanceOf(this.mapPath, e)?.objects, this.told); }
+    return this.screenList.map((s) => { const u = s.cam.uid; if (u === null) return s; const on = this.ride(u), c = on ? moveCam(s.cam, on) : s.cam; return { ...s, cam: this.dragging && this.selLeaves.has(u) ? moveCam(c, this.dragging) : c }; });
+  }
   /** Every env_cubemap in the map, including those inside instances. */
   cubes(): { at: Vec3; size: number }[] {
     const out: { at: Vec3; size: number }[] = [];
@@ -259,11 +272,20 @@ export class MapScene {
       if (!e) continue;
       sun ??= readSun(e);
       const move = drag && this.selLeaves.has(src.uid) ? drag : null, on = this.ride(src.uid), put = (l0: Light) => { const l = on ? moveLight(l0, on) : l0; out.push(move ? moveLight(l, move) : l); };
-      if (inst) { const p = this.prefab(e); if (p?.lights.length || p?.glows.length) { const m = this.visual(e).mat; for (const l of p.lights) put(moveLight(l, m)); for (const g of p.glows) { const m2 = compose(m, g.m); for (const l of this.glow(g.s)) put(moveLight(l, m2)); } } } else { const l = readLight(e, this.find) ?? readProjected(e, this.find); if (l) put(l); }
+      if (inst) { const p = this.prefab(e); if (p?.lights.length || p?.glows.length) { const m = this.visual(e).mat; for (const { l, hang } of p.lights) { const by = hang < 0 ? null : this.hangs(p, m, hang), at = moveLight(l, m); put(by ? moveLight(at, by) : at); } for (const g of p.glows) { const m2 = compose(m, g.m); for (const l of this.glow(g.s)) put(moveLight(l, m2)); } } } else { const t = this.told.get(src.uid), l = readLight(e, this.find, t) ?? readProjected(e, this.find, t); if (l) put(l); }
     }
     return { lights: out, sun };
   }
 
+  private airAt = ''; private airNow: { wind: Vec3; drop: Drop | null } = { wind: [0, 0, 0], drop: null };
+  /** The map's wind, and how moving things drop shadows. */
+  air() {
+    if (this.airAt === String(this.shape)) return this.airNow; this.airAt = String(this.shape); let wind: Vec3 = [0, 0, 0], own: Entity | undefined; const num = (e: Entity, k: string, d: number) => { const v = parseFloat(keyOf(e, k) ?? ''); return Number.isFinite(v) ? v : d; };
+    for (const o of this.doc.objects.values()) if (o.kind === 'entity') { const c = classOf(o).toLowerCase(); if (c === 'shadow_control') own ??= this.doc.shown(o.uid) as Entity | undefined; else if (c === 'env_wind') { const e = this.doc.shown(o.uid) as Entity | undefined; if (!e) continue; const a = anglesOf(e)[1] * Math.PI / 180, k = Math.min(1, (num(e, 'minwind', 20) + num(e, 'maxwind', 50)) / 100); wind = [Math.cos(a) * k, Math.sin(a) * k, 0]; } }
+    const off = own && keyOf(own, 'disableallshadows') === '1', [p, y] = own ? anglesOf(own).map((v) => v * Math.PI / 180) : [0, 0], c = own ? (keyOf(own, 'color') ?? '128 128 128').split(/\s+/).map((v) => (Number(v) || 0) / 255) : [0.5, 0.5, 0.5];
+    // Without a shadow_control, the game drops them nearly straight down.
+    return this.airNow = { wind, drop: off ? null : { dir: own ? [Math.cos(p) * Math.cos(y), Math.cos(p) * Math.sin(y), -Math.sin(p)] : [0.1, 0.1, -1], color: [c[0], c[1] ?? c[0], c[2] ?? c[0]], far: own ? Math.max(1, num(own, 'distance', 75)) : 50 } };
+  }
   private find = (name: string) => { const n = name.toLowerCase(), out: Entity[] = []; for (const o of this.doc.objects.values()) if (o.kind === 'entity' && keyOf(o, 'targetname')?.toLowerCase() === n) out.push(o); return out; };
   private glowing(s: Solid) { for (const x of s.sides) if (this.lib.glows.has(texName(x.material))) return true; return false; }
   /** Lights that stand for the glowing sides of a brush, one for each piece of up to 128 units. */
@@ -352,21 +374,21 @@ export class MapScene {
     for (const k of this.inBucket.get(u) ?? []) { const b = this.buckets.get(k); if (b) { b.at.delete(u); b.dirty = true; } }
     this.inBucket.delete(u);
     if (key === undefined || o?.kind !== 'entity') return;
-    const put = (m: ModelRes, skin: number, at: Mat, cast: boolean, tint: Tint, game = true, fade: [number, number] | null = null) => {
-      const sel = this.selLeaves.has(u), ride = this.riders.has(u) ? u : -1, k = `${m.path}|${skin}|${sel}|${cast}|${game}|${ride}`;
+    const put = (m: ModelRes, skin: number, at: Mat, cast: boolean, tint: Tint, game = true, fade: [number, number] | null = null, drops = false, h = -1) => {
+      const sel = this.selLeaves.has(u), ride = this.riders.has(u) ? u : -1, k = `${m.path}|${skin}|${sel}|${cast}|${game}|${ride}|${drops}${h < 0 ? '' : `|${u}/${h}`}`;
       let b = this.buckets.get(k);
-      if (!b) this.buckets.set(k, b = { ride, model: m, skin, sel, cast, game, at: new Map(), dirty: true, meshes: [] });
+      if (!b) this.buckets.set(k, b = { ride, hang: h < 0 ? null : { u, h }, model: m, skin, sel, cast, drops, game, at: new Map(), dirty: true, meshes: [] });
       (b.at.get(u) ?? b.at.set(u, []).get(u)!).push({ m: at, tint, fade }); b.dirty = true;
       (this.inBucket.get(u) ?? this.inBucket.set(u, new Set()).get(u)!).add(k);
     };
-    if (classOf(o) === 'func_instance') { const p = this.prefab(o), v = this.visual(o); if (p) for (const x of p.models) { const m = this.lib.model(x.path); if (m) put(m, x.skin, compose(v.mat, x.mat), x.cast, x.tint, x.game, x.fade); } return; }
+    if (classOf(o) === 'func_instance') { const p = this.prefab(o), v = this.visual(o); if (p) for (const x of p.models) { const m = this.lib.model(x.path); if (m) put(m, x.skin, compose(v.mat, x.mat), x.cast, x.tint, x.game, x.fade, x.drops, x.hang); } return; }
     if (this.doc.kids.has(u)) return;
     const v = this.visual(o);
-    if (v.model) { const lamp = lampOf(o); put(v.model, v.skin, v.mat, castsShadow(o), lamp ? [lamp[0], lamp[1] + 4, lamp[2], 1] : tintOf(o), inGame(o, v.model.path) && !this.gone.has(u), propFade(o)); }
+    if (v.model) { const lamp = lampOf(o); put(v.model, v.skin, v.mat, castsShadow(o), lamp ? [lamp[0], lamp[1] + 4, lamp[2], 1] : tintOf(o), inGame(o, v.model.path) && !this.gone.has(u), propFade(o), dropsShadow(o) && !this.gone.has(u)); }
   }
   private empty(g: THREE.Group) { for (const c of [...g.children]) { const m = c as THREE.Mesh; if (m.geometry && !m.userData.shared) m.geometry.dispose(); g.remove(c); } }
   private build(key: string, c: Chunk) {
-    c.dirty = false;
+    c.dirty = false; c.hung = undefined;
     this.empty(c.group);
     if (!c.uids.size) { c.group.removeFromParent(); this.chunks.delete(key); return; }
     const sel = key.startsWith('sel'), batches = new Map<string, Batch>(), lines = new Lines(), boxes = { pos: [] as number[], col: [] as number[] };
@@ -382,7 +404,7 @@ export class MapScene {
         const p = this.prefab(o), m = m4(this.visual(o).mat);
         if (p) {
           const put = (x: THREE.Object3D, layer: number) => { x.userData.shared = true; x.matrixAutoUpdate = false; x.matrix.copy(m); x.matrixWorldNeedsUpdate = true; x.layers.set(layer); c.group.add(x); };
-          for (const [n, g] of p.batches) { const mt = this.lib.material(bareName(n)), x = new THREE.Mesh(g, sel ? mt.selected : mt.normal); if (!sel) this.fading(x, n); x.userData.noCast = n.includes(SOFT); x.userData.gone = n.includes(GONE); put(x, LAYER_3D); }
+          for (const { h, batches: list } of [{ h: -1, batches: p.batches }, ...p.hung]) for (const [n, g] of list) { const mt = this.lib.material(bareName(n)), x = new THREE.Mesh(g, sel ? mt.selected : mt.normal); if (!sel) this.fading(x, n); x.userData.noCast = n.includes(SOFT); x.userData.gone = n.includes(GONE); put(x, LAYER_3D); if (h >= 0) (c.hung ??= []).push({ u, h, x, m }); }
           const l = new THREE.LineSegments(p.lines, this.lineMat); l.renderOrder = 10; put(l, LAYER_2D);
           if (sel) lines.box(this.entBox(o), SEL_LINE);
           continue;
@@ -414,18 +436,27 @@ export class MapScene {
     for (const c of this.chunks.values()) for (const m of c.group.children) mark(m, m instanceof THREE.Mesh && real(m));
     for (const b of this.buckets.values()) for (const m of b.meshes) mark(m, b.game && real(m));
   }
+  private told = new Map<number, Told>(); private begins = true;
+  /** Whether skins, animations and lights show what the map's logic makes of them when it starts. */
+  set early(on: boolean) { if (on !== this.begins) { this.begins = on; this.told = new Map(); this.goneAt = -1; this.rebuildAll(); } }
+  private wear(e: Entity) { const t = this.told.get(e.uid), w = this.lib.wear(begun(e, t)); return t?.skin === undefined ? w : { ...w, skin: t.skin }; }
   private built = 0; private gone = new Set<number>(); private fades = new Map<number, Fade>(); private goneAt = -1;
   /** What is not there when the map starts, and which brushes are windows. Objects whose answer changed are drawn again. */
   private startState() {
     if (this.goneAt === this.shape) return; this.goneAt = this.shape;
-    const l = [...this.doc.objects.values()], now = absent(l, startOf(l, (e) => this.lib.instanceOf(this.mapPath, e)?.objects).on), fades = fadesOf(l), again = (u: number) => { this.stale.add(u); for (const k of this.doc.kids.get(u) ?? []) this.stale.add(k); };
+    const l = [...this.doc.objects.values()], from = startOf(l, (e) => this.lib.instanceOf(this.mapPath, e)?.objects), now = absent(l, from.on), told = this.begins ? from.told : new Map<number, Told>(), fades = fadesOf(l), again = (u: number) => { this.stale.add(u); for (const k of this.doc.kids.get(u) ?? []) this.stale.add(k); };
     for (const u of now) if (!this.gone.has(u)) again(u); for (const u of this.gone) if (!now.has(u)) again(u);
     for (const u of new Set([...fades.keys(), ...this.fades.keys()])) if (fadeKey(fades.get(u)) !== fadeKey(this.fades.get(u))) again(u);
-    this.gone = now; this.fades = fades;
+    for (const u of new Set([...told.keys(), ...this.told.keys()])) if (JSON.stringify(told.get(u)) !== JSON.stringify(this.told.get(u))) again(u);
+    this.gone = now; this.fades = fades; this.told = told;
+    const riders = this.ridersOf(l, (e) => this.wear(e).name); for (const u of new Set([...riders.keys(), ...this.riders.keys()])) if (riders.has(u) !== this.riders.has(u)) again(u); this.riders = riders;
+  }
+  /** Which of these entities move along with an animated model. */
+  private ridersOf(l: Obj[], wear: (e: Entity) => string | undefined): Map<number, { p: number; point: string }> {
     const ties = new Map<number, { p: number; point: string }>(), names = new Map<string, number>(); for (const o of l) if (o.kind === 'entity') { const n = (keyOf(o, 'targetname') ?? '').toLowerCase(); if (n && !names.has(n)) names.set(n, o.uid); }
     for (const o of l) if (o.kind === 'entity') { const v = keyOf(o, 'parentname'); if (!v) continue; const { name, point } = splitParent(v), p = names.get(name.toLowerCase()); if (p !== undefined && p !== o.uid) ties.set(o.uid, { p, point: point.toLowerCase() }); }
-    const moves = (u: number, n = 0): boolean => { const t = ties.get(u); if (!t || n > 32) return false; if (t.point) { const path = this.lib.wear(this.doc.objects.get(t.p) as Entity).name, m = path && this.lib.model(path); if (m && m.clip && m.spots.some((s) => s.name.toLowerCase() === t.point)) return true; } return moves(t.p, n + 1); };
-    const riders = new Map([...ties].filter(([u]) => moves(u))); for (const u of new Set([...riders.keys(), ...this.riders.keys()])) if (riders.has(u) !== this.riders.has(u)) again(u); this.riders = riders;
+    const by = new Map(l.map((o) => [o.uid, o])), moves = (u: number, n = 0): boolean => { const t = ties.get(u); if (!t || n > 32) return false; if (t.point) { const path = wear(by.get(t.p) as Entity), m = path && this.lib.model(path); if (m && m.clip && m.spots.some((s) => s.name.toLowerCase() === t.point)) return true; } return moves(t.p, n + 1); };
+    return new Map([...ties].filter(([u]) => moves(u)));
   }
   /** What moves along with an animated model, and what it is attached to. */
   private riders = new Map<number, { p: number; point: string }>();
@@ -433,16 +464,28 @@ export class MapScene {
   /** How far an entity is carried from where it was placed. Null while nothing it hangs on moves. */
   ride(u: number, depth = 0): Mat | null {
     const t = this.riders.get(u); if (!t || depth > 32) return null; const base = this.ride(t.p, depth + 1); if (!t.point) return base;
-    const p = this.doc.shown(t.p) as Entity | undefined; if (!p) return base; const v = this.visual(p), m = v.model; if (!m?.clip) return base; m.drawn = true;
-    const s = m.spots.find((x) => x.name.toLowerCase() === t.point); if (!s) return base; if (!m.running && !m.clip.rest) return base; const to = compose(rigid(compose(v.mat, spotIn(s, m.pose) as Mat)), undoOf(rigid(compose(v.mat, spotIn(s, m.still) as Mat)))); return base ? compose(base, to) : to;
+    const p = this.doc.shown(t.p) as Entity | undefined; if (!p) return base; const v = this.visual(p), to = v.model && this.shift(v.model, v.mat, t.point); return to ? base ? compose(base, to) : to : base;
   }
+  /** How far a point on an animated model is from where it is before anything moves. */
+  private shift(m: ModelRes, at: Mat, point: string): Mat | null {
+    if (!m.clip) return null; m.drawn = true; const s = m.spots.find((x) => x.name.toLowerCase() === point); if (!s || (!m.running && !m.clip.rest)) return null;
+    return compose(rigid(compose(at, spotIn(s, m.pose) as Mat)), undoOf(rigid(compose(at, spotIn(s, m.still) as Mat))));
+  }
+  /** The same as `ride`, for something inside an instance that stands at `at`. */
+  private hangs(p: Prefab, at: Mat, h: number, depth = 0): Mat | null {
+    const t = p.hangs[h]; if (!t || depth > 32) return null; const base = this.hangs(p, at, t.base, depth + 1), on = t.point ? p.models[t.on] : undefined, m = on && this.lib.model(on.path), to = m && this.shift(m, compose(at, on.mat), t.point); return to ? base ? compose(base, to) : to : base;
+  }
+  private hungAt(u: number, h: number): Mat | null { const e = this.doc.shown(u) as Entity | undefined, p = e && this.prefab(e); return p ? this.hangs(p, this.visual(e).mat, h) : null; }
   /** Moves everything that is attached to an animated model along with it. */
   carry() {
     const set = (o: THREE.Object3D, m: THREE.Matrix4) => { o.matrix.copy(m); o.matrixWorldNeedsUpdate = true; };
-    for (const u of this.riders.keys()) { const m = m4(this.ride(u) ?? IDENT); for (const k of ['ride' + u, 'selride' + u]) { const c = this.chunks.get(k); if (c) set(c.group, m); } for (const k of this.inBucket.get(u) ?? []) { const b = this.buckets.get(k); if (b && b.ride === u) for (const x of b.meshes) set(x, m); } }
+    for (const c of this.chunks.values()) if (c.hung) for (const q of c.hung) { const by = this.hungAt(q.u, q.h); set(q.x, by ? m4(by).multiply(q.m) : q.m); }
+    for (const b of this.buckets.values()) if (b.hang) { const by = this.hungAt(b.hang.u, b.hang.h) ?? IDENT, on = this.ride(b.hang.u), m = m4(on ? compose(on, by) : by); for (const x of b.meshes) set(x, m); }
+    for (const u of this.riders.keys()) { const m = m4(this.ride(u) ?? IDENT); for (const k of ['ride' + u, 'selride' + u]) { const c = this.chunks.get(k); if (c) set(c.group, m); } for (const k of this.inBucket.get(u) ?? []) { const b = this.buckets.get(k); if (b && b.ride === u && !b.hang) for (const x of b.meshes) set(x, m); } }
   }
   /** Changes whenever an attached light moved. */
-  lampStamp(): string { let s = ''; for (const u of this.riders.keys()) { const e = this.doc.objects.get(u); if (e && /^(light|env_projectedtexture)/i.test(classOf(e as Entity))) s += this.ride(u)?.map((x) => x.toFixed(2)).join() ?? '-'; } return s; }
+  lampStamp(): string { let s = ''; for (const u of this.riders.keys()) { const e = this.doc.objects.get(u); if (e && /^(light|env_projectedtexture)/i.test(classOf(e as Entity))) s += this.ride(u)?.map((x) => x.toFixed(2)).join() ?? '-'; }
+    for (const e of this.doc.objects.values()) if (e.kind === 'entity' && classOf(e) === 'func_instance') { const p = this.prefab(e); for (const l of p?.lights ?? []) if (l.hang >= 0) s += this.hungAt(e.uid, l.hang)?.map((x) => x.toFixed(2)).join() ?? '-'; } return s; }
   /** The attachment points of an entity's model, in the map. `still` gives where they are before anything moves. */
   points(e: Entity, still = false): { name: string; m: Mat }[] { if (this.doc.kids.has(e.uid) || classOf(e) === 'func_instance') return []; const v = this.visual(e), m = v.model; if (!m) return []; const base = still ? null : this.ride(e.uid), at = base ? compose(base, v.mat) : v.mat; return m.spots.map((s) => ({ name: s.name, m: compose(at, spotIn(s, still ? m.still : m.pose) as Mat) })); }
   /** False for things that a player does not find when the map starts. */
@@ -520,7 +563,8 @@ export class MapScene {
       // Opacity rides along in the red channel, above the color itself.
       if (tinted) list.forEach(({ tint: t }, i) => im.setColorAt(i, t ? col.setRGB(t[0] + 4 * Math.round((1 - t[3]) * 63), t[1], t[2]) : col.setRGB(1, 1, 1)));
       if (fades) { this.faders.add(im); const all = im.instanceColor!.array, red = list.map((_, i) => all[i * 3]), last = new Float32Array(list.length).fill(1); im.userData.dim = (eye: Vec3 | null) => { let n = false; list.forEach((x, i) => { if (!x.fade) return; const d = eye ? Math.hypot(x.m[3] - eye[0], x.m[7] - eye[1], x.m[11] - eye[2]) : 0, [a, z] = x.fade, k = !eye || d <= a ? 1 : d >= z ? 0 : 1 - (d - a) / (z - a), s = Math.round(k * 63) / 63; if (s === last[i]) return; last[i] = s; n = true; const c = red[i] % 4, was = 1 - Math.floor(red[i] / 4) / 63; all[i * 3] = c + 4 * Math.round((1 - was * s) * 63); }); if (n) im.instanceColor!.needsUpdate = true; }; }
-      im.matrixAutoUpdate = false; im.computeBoundingSphere(); im.userData.noCast = !b.cast; if (b.model.clip) im.onBeforeRender = () => { b.model.drawn = true; };
+      im.matrixAutoUpdate = false; im.computeBoundingSphere(); im.userData.noCast = !b.cast; if (b.drops) im.layers.enable(LAYER_DROP); // The light on fixed props is baked, and that leaves out what a strip of colours does to it.
+      const fixed = b.cast ? 0 : 1; im.onBeforeRender = (_r, _s, _c, _g, mat) => { if (b.model.clip) b.model.drawn = true; const x = mat as THREE.ShaderMaterial; if (x.userData.ramp && x.uniforms.uRampOn.value !== fixed) { x.uniforms.uRampOn.value = fixed; x.uniformsNeedUpdate = true; } };
       (b.sel ? this.selected : this.fixed).add(im); b.meshes.push(im);
     }
   }
@@ -547,6 +591,7 @@ const PASSES = /^(tools[\\/]tools(trigger|clip|playerclip|npcclip|grenadeclip|hi
 /** Undoes a move without scale. */
 const turnBack = (m: Mat): Mat => [m[0], m[4], m[8], 0, m[1], m[5], m[9], 0, m[2], m[6], m[10], 0], back = (m: Mat, p: Vec3): Vec3 => applyVec(turnBack(m), [p[0] - m[3], p[1] - m[7], p[2] - m[11]]);
 /** Only fixed props leave shadows in the game's baked lighting. Moving ones do not. */
+const dropsShadow = (e: Entity) => (/^prop_(?!static|portal$|door_)/i.test(classOf(e)) || /^npc_/i.test(classOf(e))) && keyOf(e, 'disableshadows') !== '1' && keyOf(e, 'rendermode') !== '10';
 const castsShadow = (e: Entity) => /^prop_static$/i.test(classOf(e)) && keyOf(e, 'disableshadows') !== '1';
 const BOX_FACES: [number[], Vec3][] = [[[1, 3, 7, 5], [1, 0, 0]], [[0, 4, 6, 2], [-1, 0, 0]], [[2, 6, 7, 3], [0, 1, 0]], [[0, 1, 5, 4], [0, -1, 0]], [[4, 5, 7, 6], [0, 0, 1]], [[0, 2, 3, 1], [0, 0, -1]]];
 export { cross, parseVec };

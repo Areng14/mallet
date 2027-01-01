@@ -74,6 +74,10 @@ void main() {
   }
   /** Another map or view: take the new exposure at once instead of easing into it. */
   reset() { this.jump = true; this.stamp = ''; }
+  /** Turns a picture of light into one of plain colors, without adjusting eyes or glow. */
+  develop(gl: THREE.WebGLRenderer, from: THREE.WebGLRenderTarget, to: THREE.WebGLRenderTarget) {
+    const u = this.show.uniforms; u.uGain.value = 1; u.uBloom.value = 0; u.uGrade.value = 0; u.uTable.value = NO_TABLE; u.uGlow.value = this.small[1].texture; u.uFrom.value = from.texture; this.quad.material = this.show; gl.setRenderTarget(to); gl.render(this.scene, this.cam);
+  }
   /** Starts collecting a view of `w` by `h` screen pixels. */
   begin(gl: THREE.WebGLRenderer, w: number, h: number) {
     if (!this.full || this.full.width !== w || this.full.height !== h || this.full.samples !== DRAWN.samples) {

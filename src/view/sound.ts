@@ -6,6 +6,8 @@ export class Sounds {
   /** The name being played or fetched. */
   playing: string | null = null;
   private loading: Promise<void> | null = null; private ctx: AudioContext | null = null; private node: AudioBufferSourceNode | null = null; private turn = 0;
+  /** How loud everything is, from 0 to 1. */ private loud = 1; private out: { g: GainNode; own: number } | null = null;
+  volume(v: number) { this.loud = v; if (this.out) this.out.g.gain.value = this.out.own * v; }
   constructor(private changed: () => void) {}
   /** Forgets the last game's scripts and reads this one's when they are first needed. */
   open(scripts: string[]) { this.stop(); this.cues = new Map(); this.loading = null; this.files = scripts; }
@@ -32,7 +34,7 @@ export class Sounds {
     if (over()) return null;
     if (!buf) return fail(`${file} is in a format Mallet cannot play.`);
     const n = (this.node = ctx.createBufferSource()), g = ctx.createGain();
-    n.buffer = buf; n.playbackRate.value = Math.max(0.1, (cue?.pitch ?? 100) / 100); g.gain.value = 0.7 * (cue?.volume ?? 1); n.connect(g).connect(ctx.destination);
+    n.buffer = buf; n.playbackRate.value = Math.max(0.1, (cue?.pitch ?? 100) / 100); this.out = { g, own: 0.7 * (cue?.volume ?? 1) }; g.gain.value = this.out.own * this.loud; n.connect(g).connect(ctx.destination);
     n.onended = () => { if (!over()) this.stop(); }; n.start();
     return null;
   }

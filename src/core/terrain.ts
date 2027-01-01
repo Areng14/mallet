@@ -13,6 +13,16 @@ export function withPoints(d: Disp, poly: Vec3[], n: Vec3, pts: Vec3[]): Disp {
   pts.forEach((p, i) => { const v = sub(sub(p, flat[i]), mul(n, d.elevation)), l = Math.hypot(...v); distances.push(l); normals.push(l > 1e-6 ? mul(v, 1 / l) : [0, 0, 0]); });
   return { ...d, normals, distances, offsets: pts.map(() => [0, 0, 0] as Vec3) };
 }
+/** Hills and dips from -1 to 1 about `wide` units apart, with smaller ones on them. They depend only on the place and the seed, so neighbors get the same ones. */
+export function hills(p: Vec3, wide: number, seed = 0): number {
+  const at = (x: number, y: number, z: number) => { let h = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(z, 1274126177) ^ Math.imul(seed + 1, 1103515245); h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16; return (h >>> 0) / 4294967295 * 2 - 1; }, ease = (t: number) => t * t * (3 - 2 * t);
+  let sum = 0, all = 0; for (let o = 0, k = 1; o < 3; o++, k /= 2) {
+    const q = p.map((v) => Math.round(v * 64) / 64 / wide * 2 ** o + 0.371 * o), c = q.map(Math.floor), f = q.map((v, i) => ease(v - c[i])); let v = 0;
+    for (let i = 0; i < 8; i++) v += at(c[0] + (i & 1), c[1] + ((i >> 1) & 1), c[2] + (i >> 2)) * (i & 1 ? f[0] : 1 - f[0]) * (i & 2 ? f[1] : 1 - f[1]) * (i & 4 ? f[2] : 1 - f[2]);
+    sum += v * k; all += k;
+  }
+  return Math.max(-1, Math.min(1, sum / all * 1.6));
+}
 /** Smooth bumps that depend only on the place, so neighbors get the same ones. */
 const wave = (p: Vec3) => Math.sin(p[0] * 0.031 + p[1] * 0.017 + 1.3) * Math.sin(p[1] * 0.037 - p[0] * 0.011 + p[2] * 0.013) * 0.6 + Math.sin(p[0] * 0.083 + p[1] * 0.071) * Math.sin(p[1] * 0.097 - p[2] * 0.061 + 0.7) * 0.4;
 

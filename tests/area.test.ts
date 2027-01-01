@@ -1,14 +1,15 @@
 import { expect, test } from 'vitest';
-import { areaOf, boxSolid, partOf, withArea } from '../src/core/area';
+import { apart, areaOf, boxSolid, partOf, pickedOf, withArea, withAreas, withPicked } from '../src/core/area';
 import { Doc, newEntity } from '../src/core/doc';
 import { keyOf, classOf, type Entity, type Obj, type Solid, WORLD } from '../src/core/model';
 import { blankMeta, type MapData } from '../src/core/vmf';
 import { geoOf, volume, planeOf } from '../src/core/solid';
-import type { Vec3 } from '../src/core/math';
+import type { Box, Vec3 } from '../src/core/math';
 import { layOut, mixWall, type Skin, suited, wallAt } from '../src/core/mix';
 import { limitsOf } from '../src/core/limits';
 import { buildShape } from '../src/core/shapes';
 import { newDisp } from '../src/core/disp';
+import { mbsp } from '../src/core/mbsp';
 
 const block = (a: Vec3, b: Vec3, m = 'DEV/A') => boxSolid({ min: a, max: b }, () => m);
 const room = (a: Vec3, b: Vec3): Solid[] => [0, 1, 2].flatMap((i) => [0, 1].map((k) => { const lo: Vec3 = a.map((x) => x - 16) as Vec3, hi: Vec3 = b.map((x) => x + 16) as Vec3; if (k) lo[i] = b[i]; else hi[i] = a[i]; return block(lo, hi); }));
@@ -81,4 +82,38 @@ test('limits count what is inside instances, each time they are used', () => {
   const inner = map([block([0, 0, 0], [16, 16, 16], 'DEV/B'), ent('prop_dynamic', '0 0 0'), ent('info_overlay', '0 0 0')]).data(), at = (o: Obj[], n: string) => limitsOf(o, (f) => (f === 'i.vmf' ? inner : null)).find((x) => x.name === n)!.used;
   const l = [...map([block([0, 0, 0], [16, 16, 16]), ent('func_instance', '0 0 0', [['file', 'I.vmf']]), ent('func_instance', '9 0 0', [['file', 'i.vmf']]), ent('logic_relay', '0 0 0'), ent('light', '0 0 0')]).d.objects.values()];
   expect([at(l, 'Brushes'), at(l, 'Brush sides'), at(l, 'Entities'), at(l, 'Overlays'), at(l, 'Textures')]).toEqual([3, 18, 2, 2, 2]); expect(WORLD).toBe(0);
+});
+
+const vol = (l: Solid[]) => l.reduce((n, s) => n + volume(s), 0), closing = (l: Solid[]) => l.filter((s) => s.sides.every((q) => /^TOOLS/.test(q.material)));
+test('boxes that overlap are taken apart without losing or doubling any space', () => {
+  const l: Box[] = [{ min: [0, 0, 0], max: [100, 100, 100] }, { min: [50, 50, 50], max: [150, 150, 150] }, { min: [100, 0, 0], max: [200, 100, 100] }, { min: [20, 20, 20], max: [30, 30, 30] }], r = apart(l), room = (b: Box) => b.max.reduce((n, x, i) => n * (x - b.min[i]), 1);
+  let n = 0; for (let x = 5; x < 200; x += 10) for (let y = 5; y < 200; y += 10) for (let z = 5; z < 200; z += 10) { const has = (q: Box[]) => q.filter((b) => [x, y, z].every((v, i) => v > b.min[i] && v < b.max[i])).length; expect(has(r)).toBe(has(l) ? 1 : 0); if (has(l)) n += 1000; }
+  expect(r.reduce((a, b) => a + room(b), 0)).toBeCloseTo(n);
+});
+test('areas that touch are one space, and areas apart are each closed off', () => {
+  const floor = block([0, 0, -16], [1024, 512, 0]), m = map([floor, ent('light', '512 256 100'), ent('light', '900 256 100'), ent('info_player_start', '101 100 8')]);
+  m.d.edit('x', (t) => { t.add(ent('info_overlay', '512 256 0', [['sides', String([...m.d.objects.values()].find((o): o is Solid => o.kind === 'solid')!.sides[4].id)]])); });
+  const A: Box = { min: [100, 0, -16], max: [512, 512, 256] }, B: Box = { min: [512, 100, -16], max: [700, 400, 256] }, far: Box = { min: [800, 0, -16], max: [1000, 512, 256] };
+  const one = partOf(m.data(), [A, B], undefined), l = solids(one.data), walls = closing(l), ground = l.filter((s) => !walls.includes(s));
+  expect(ground).toHaveLength(2); expect(vol(ground)).toBeCloseTo((412 * 512 + 188 * 300) * 16);
+  // Nothing stands in the opening between them, and a light right on the seam stays.
+  for (const w of walls) { const b = geoOf(w).box; for (const q of [A, B]) expect(b.min.every((x, i) => x < q.max[i] - 0.01 && b.max[i] > q.min[i] + 0.01)).toBe(false); }
+  expect(ents(one.data).filter((e) => classOf(e) === 'light').map((e) => keyOf(e, 'origin'))).toEqual(['512 256 100']);
+  const ids = l.flatMap((s) => s.sides.map((q) => q.id)); expect(new Set(ids).size).toBe(ids.length); expect(new Set(l.map((s) => s.uid)).size).toBe(l.length);
+  // The picture is on the seam, so it knows both halves of the floor.
+  const on = keyOf(ents(one.data).find((e) => classOf(e) === 'info_overlay')!, 'sides')!.split(' ').map(Number); expect(on).toHaveLength(2); for (const s of ground) expect(s.sides.filter((q) => on.includes(q.id))).toHaveLength(1);
+  // Every spot just outside the two is wall.
+  const solidAt = (p: Vec3) => walls.some((w) => { const b = geoOf(w).box; return p.every((x, i) => x >= b.min[i] && x <= b.max[i]); }), isIn = (p: Vec3) => [A, B].some((b) => p.every((x, i) => x >= b.min[i] && x <= b.max[i]));
+  for (let x = 90; x < 712; x += 7) for (let y = -9; y < 522; y += 7) for (const z of [-20, 100, 260]) { const p: Vec3 = [x, y, z]; if (isIn(p)) continue; const near = [A, B].some((b) => p.every((v, i) => v >= b.min[i] - 8 && v <= b.max[i] + 8)); if (near) expect(solidAt(p)).toBe(true); }
+  const two = partOf(m.data(), [A, far], undefined); expect(two.boxes).toHaveLength(2); expect(ents(two.data).filter((e) => classOf(e) === 'light')).toHaveLength(1); expect(closing(solids(two.data)).filter((s) => s.sides.some((q) => q.material === 'TOOLS/TOOLSBLACK'))).toHaveLength(12);
+});
+test('picked areas are kept in the map', () => {
+  const box = (n: number): Box => ({ min: [n, 0, 0], max: [n + 64, 64, 64] }); let m = withAreas(blankMeta(), [0, 100, 200].map((n, i) => ({ name: `Area ${i + 1}`, box: box(n) })), 1);
+  expect(pickedOf(m)).toEqual([1]); m = withPicked(m, [1, 2]); expect(pickedOf(m)).toEqual([1, 2]); expect(areaOf(m)).toEqual(box(100));
+  m = withPicked(m, [2, 0]); expect(pickedOf(m)).toEqual([2, 0]); m = withPicked(m, [0]); expect(pickedOf(m)).toEqual([0]); m = withPicked(m, []); expect(pickedOf(m)).toEqual([]);
+});
+test('joined areas build with no leak, and a player can walk from one to the other', () => {
+  const m = map([...room([0, 0, 0], [2048, 512, 256]), ent('info_player_start', '100 256 8'), ent('light', '900 256 100')]), start = (l: Box[]) => { const r = partOf(m.data(), l, undefined); return mbsp({ ...r.data, objects: r.start ? [...r.data.objects, ent('info_player_start', r.start.join(' '))] : r.data.objects }, { material: () => ({ contents: 1, flags: 0, width: 128, height: 128, reflectivity: [0.5, 0.5, 0.5], surfaceprop: 'default' }), name: 't', prop: () => undefined }).report; };
+  const A: Box = { min: [-16, -16, -16], max: [700, 528, 272] }, B: Box = { min: [600, 100, -16], max: [1200, 400, 200] }, C: Box = { min: [1200, 50, -16], max: [1500, 300, 272] };
+  expect(start([A, B, C]).leak).toBeNull(); expect(start([B, A]).leak).toBeNull(); expect(start([A, { min: [1600, 0, -16], max: [1800, 512, 256] }]).leak).toBeNull();
 });

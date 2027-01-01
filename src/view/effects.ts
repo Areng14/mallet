@@ -227,7 +227,7 @@ export class Effects {
   }
 
   /** What the map sets up for itself when it starts. */
-  start: Start = { fog: null, eyes: [], rooms: [], on: new Map() };
+  start: Start = { fog: null, eyes: [], rooms: [], on: new Map(), told: new Map() };
   /** A fog the user picked, then the one the map starts with, then the map's main one. */
   private get fogNow() { const f = this.found.fogs, n = this.start.fog; return f.find((x) => x.picked) ?? (n ? f.find((x) => x.name === n || n.endsWith('-' + x.name)) : undefined) ?? f.find((x) => x.main) ?? f[0] ?? null; }
   get fogs() { return this.found.fogs.length; }
@@ -241,7 +241,7 @@ export class Effects {
   sky(gl: THREE.WebGLRenderer, v: Viewport, doc: Doc, fog: boolean, game = false): boolean {
     this.deep.layers.set(game ? LAYER_GAME : LAYER_3D);
     if (!this.found.walls.length) return false;
-    const name = (doc.meta.world.find(([k]) => k.toLowerCase() === 'skyname')?.[1] ?? 'sky_black').toLowerCase(), aim = (c: THREE.PerspectiveCamera, at: Vec3) => { c.aspect = v.w / v.h; c.fov = Viewport.fov; c.position.set(...at); c.lookAt(...add(at, v.forward)); c.updateProjectionMatrix(); c.updateMatrixWorld(); };
+    const name = (doc.meta.world.find(([k]) => k.toLowerCase() === 'skyname')?.[1] ?? 'sky_black').toLowerCase(), aim = (c: THREE.PerspectiveCamera, at: Vec3) => { c.aspect = v.w / v.h; c.fov = Viewport.fov; c.position.set(...at); c.up.set(...(v.tilt ?? [0, 0, 1] as Vec3)); c.lookAt(...add(at, v.forward)); c.updateProjectionMatrix(); c.updateMatrixWorld(); };
     if (name !== this.skyName) this.loadSky(name);
     if (!this.skyReady) return false;
     this.hideSky(true);

@@ -3,6 +3,7 @@ import { existsSync, promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { Game } from '../src/api';
 import { classOf, type Entity, keyOf, type Obj, withKey } from '../src/core/model';
+import { paintReady, paints, readyPaint } from '../src/core/paintmap';
 import { readCompiled } from '../src/core/optimize';
 import { fixedSize, isEven, resizeModel, sayText, SIZED, sizeOf, stretches } from '../src/core/resize';
 import type { Vec3 } from '../src/core/math';
@@ -23,7 +24,7 @@ export interface Resized { /** The map to compile. */ map: string; lines: string
 export const folderOf = (base: string) => { const n = path.basename(base).toLowerCase(), p = plain(n, 20); return `mallet/${p === n ? p : `${p.slice(0, 14)}_${mark(5, n)}`}`; };
 export async function resizeProps(g: Game, base: string): Promise<Resized> {
   const main = base + '.vmf', none: Resized = { map: main, lines: [], clean: async () => {}, keep: new Set() }, folder = folderOf(base), maps = path.join(g.dir, 'maps');
-  const held = new Map<string, MapData>(), quick = async (f: string) => { const t = await fs.readFile(f, 'latin1'); return /"(modelscale|uniformscale)"/i.test(t) || /"func_instance"/i.test(t) ? readCompiled(t) : null; };
+  const held = new Map<string, MapData>(), quick = async (f: string) => { const t = await fs.readFile(f, 'latin1'); return /"(modelscale|uniformscale|func_instance|info_paint_sprayer|paint_sphere|prop_paint_bomb|weapon_paintgun)"/i.test(t) ? readCompiled(t) : null; };
   const data = await quick(main); if (!data) return none;
   const seen = new Set<string>(), todo = [data];
   while (todo.length) for (const o of todo.pop()!.objects) {
@@ -31,9 +32,9 @@ export async function resizeProps(g: Game, base: string): Promise<Resized> {
     const at = [path.dirname(main), maps].flatMap((d) => (/\.vmf$/i.test(n) ? [n] : [n, n + '.vmf']).map((x) => path.resolve(d, x))).find((x) => existsSync(x));
     try { const d = at ? await quick(at) : null; if (d) { held.set(f, d); todo.push(d); } } catch { /* the geometry step says so */ }
   }
-  const all = [data, ...held.values()].flatMap((d) => d.objects.filter(sized)); if (!all.length) return none;
+  const all = [data, ...held.values()].flatMap((d) => d.objects.filter(sized)); const paint = !paintReady(data.meta.world) && [data, ...held.values()].some((d) => d.objects.some(paints)); if (!all.length && !paint) return none;
 
-  const lines: string[] = [], made = new Map<string, { model: string } | { why: string }>(), keep = new Set<string>(), content = await Content.open(g);
+  const lines: string[] = paint ? ['Turned on paint for this map, because the game closes when paint flies without it.'] : [], made = new Map<string, { model: string } | { why: string }>(), keep = new Set<string>(), content = await Content.open(g);
   const key = (e: Entity) => `${keyOf(e, 'model')!.toLowerCase().replace(/\\/g, '/')}|${sayText(sizeOf(keyOf(e, 'modelscale') ?? keyOf(e, 'uniformscale')))}`;
   const put = async (name: string, d: Uint8Array) => { const f = path.join(g.dir, 'models', name); keep.add(path.basename(f)); const was = await fs.readFile(f).catch(() => null); if (!was || Buffer.compare(was, d) !== 0) { await fs.mkdir(path.dirname(f), { recursive: true }); await fs.writeFile(f, d); } };
   try {
@@ -59,7 +60,7 @@ export async function resizeProps(g: Game, base: string): Promise<Resized> {
   const clean = async () => { await fs.rm(map, { force: true }); await fs.rm(parts, { recursive: true, force: true }); };
   await clean(); if (names.size) await fs.mkdir(parts, { recursive: true });
   for (const [f, n] of names) await fs.writeFile(path.join(path.dirname(map), n), writeVMF(point(next.get(f)!)), 'latin1');
-  await fs.writeFile(map, writeVMF(point(swap(data))), 'latin1');
+  await fs.writeFile(map, writeVMF(point(swap(paint ? { ...data, meta: { ...data.meta, world: readyPaint(data.meta.world) } } : data))), 'latin1');
   return { map, lines, clean, keep };
 }
 /** Deletes the copies that a map which was just compiled no longer uses, and those of maps that are gone. Only touches files that Mallet made. */

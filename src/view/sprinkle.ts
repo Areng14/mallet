@@ -5,7 +5,7 @@ import { type MapData, readVMF } from '../core/vmf';
 import { classOf, type Entity, keyOf, type Solid, withKey, WORLD } from '../core/model';
 import { geoOf, raySolid } from '../core/solid';
 import type { Editor, Pointer } from './editor';
-import { ACCENT, boxLines, defaultKeys, label, line, type Tool } from './tools';
+import { ACCENT, boxLines, defaultKeys, fitting, label, line, type Tool } from './tools';
 import type { Viewport } from './viewport';
 
 export const SKIP = /^tools[\\/]tools(trigger|clip|playerclip|npcclip|grateclip|areaportal|hint|skip|occluder|blocklight|skybox)/i;
@@ -99,8 +99,8 @@ export class SprinkleTool implements Tool {
         this.spots.push({ box: ed.bounds(uids) }); continue;
       }
       this.spots.push({ p: h.p });
-      const like = this.looks.get(model), at = add(h.p, mul(up, res ? -res.mdl.min[2] : 0)).map((v) => Math.round(v * 100) / 100) as Vec3, cls = isProp(newEntity([['classname', ed.prefs.entClass]])) ? ed.prefs.entClass : 'prop_static';
-      fresh.push(withKey(withKey(withKey(like ? { ...like, ed: newEntity([]).ed } : newEntity(defaultKeys(ed, cls, at)), 'model', model), 'origin', vecStr(at)), 'angles', vecStr(matToAngles(m).map((v) => Math.round(v * 100) / 100) as Vec3)));
+      const like = this.looks.get(model), at = add(h.p, mul(up, res ? -res.mdl.min[2] : 0)).map((v) => Math.round(v * 100) / 100) as Vec3, cls = isProp(newEntity([['classname', ed.prefs.entClass]])) ? ed.prefs.entClass : 'prop_static', fit = fitting(ed, cls, model)?.use ?? cls;
+      fresh.push(withKey(withKey(withKey(like ? { ...like, ed: newEntity([]).ed } : newEntity(defaultKeys(ed, fit, at)), 'model', model), 'origin', vecStr(at)), 'angles', vecStr(matToAngles(m).map((v) => Math.round(v * 100) / 100) as Vec3)));
     }
     if (fresh.length) doc.edit('Sprinkle', (t) => { for (const e of fresh) t.add(e); }, 'sprinkle' + this.stroke);
   }

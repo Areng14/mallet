@@ -27,14 +27,15 @@ async function instancesOf(data: MapData, map: string, read: Parameters<typeof u
 const within = (b: Box, p: number[]) => p.every((x, i) => x > b.min[i] + 1 && x < b.max[i] - 1);
 /** Writes the chosen part of a map as a map of its own, and says where the player starts if that has to be added. */
 async function writePart(job: CompileJob, file: string, instance: Parameters<typeof usesOf>[2], send: (e: CompileEvent) => void) {
-  send({ type: 'stage', name: 'Cutting out the area' });
-  const p = job.part!, data = readCompiled(await fs.readFile(job.map, 'latin1')), part = partOf(data, { min: p.min as Vec3, max: p.max as Vec3 }, await instancesOf(data, job.map, instance));
-  if (part.grew) send({ type: 'line', text: `The area was made bigger to fit the instances at its edge. It runs from (${part.box.min.join(' ')}) to (${part.box.max.join(' ')}).` });
+  send({ type: 'stage', name: job.part!.more?.length ? 'Cutting out the areas' : 'Cutting out the area' });
+  const p = job.part!, data = readCompiled(await fs.readFile(job.map, 'latin1')), part = partOf(data, [p, ...(p.more ?? [])].map((b) => ({ min: b.min as Vec3, max: b.max as Vec3 })), await instancesOf(data, job.map, instance));
+  const runs = (b: Box) => `from (${b.min.join(' ')}) to (${b.max.join(' ')})`, holds = (q: number[]) => part.boxes.some((b) => within(b, q));
+  if (part.grew) send({ type: 'line', text: part.boxes.length > 1 ? `Areas were made bigger to fit the instances at their edges. They run ${part.boxes.map(runs).join(', ')}.` : `The area was made bigger to fit the instances at its edge. It runs ${runs(part.box)}.` });
   const { meta } = part.data;
   await fs.writeFile(file, Buffer.from(writeVMF({ objects: part.data.objects, meta: { ...meta, world: [...meta.world, ['mallet_here', '1']] } }), 'latin1'));
-  if (job.here && within(part.box, job.here.at)) return job.here;
+  if (job.here && holds(job.here.at)) return job.here;
   if (job.here) send({ type: 'line', text: 'The camera is outside the area, so the player starts inside it instead.' });
-  return !part.start ? undefined : within(part.box, p.eye.at) ? p.eye : { at: part.start, yaw: 0 };
+  return !part.start ? undefined : holds(p.eye.at) ? p.eye : { at: part.start, yaw: 0 };
 }
 /** Compiles a map, with a project's own files and a start of its own where asked, and plays it. */
 export async function make(g: Game, job: CompileJob, send: (e: CompileEvent) => void, instance: Parameters<typeof usesOf>[2]) {

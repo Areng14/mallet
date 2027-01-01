@@ -14,7 +14,7 @@ function slant(c: THREE.PerspectiveCamera, { n, d }: { n: Vec3; d: number }) {
 }
 export class Viewport {
   /** Top to bottom, in degrees. */
-  static fov = 75;
+  static fov = 75; /** How far 3D views draw, in units. */ static far = 60000;
   x = 0; y = 0; w = 1; h = 1;
   eye: Vec3 = [-384, -512, 384]; yaw = 52; pitch = 28;
   center: Vec3 = [0, 0, 0]; zoom = 0.5;
@@ -22,6 +22,7 @@ export class Viewport {
   private ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, -200000, 200000);
   /** How this view is shaded, when it differs from the usual. */ shade: string | null = null;
   /** Top to bottom in degrees, when it is not the usual. */ fov: number | null = null;
+  /** Which way is up in its picture, for a camera that is rolled over. */ tilt: Vec3 | null = null;
   /** Nothing on the near side of this plane is drawn. It has to be in front of the camera. */ cut: { n: Vec3; d: number } | null = null;
   constructor(public kind: ViewKind) {
     this.persp.up.set(0, 0, 1); this.persp.layers.enable(LAYER_3D);
@@ -44,7 +45,7 @@ export class Viewport {
       const c = this.persp;
       if (wire) { c.layers.enable(LAYER_2D); c.layers.disable(LAYER_3D); } else { c.layers.enable(LAYER_3D); c.layers.disable(LAYER_2D); }
       if (game) c.layers.set(LAYER_GAME); else c.layers.enable(0);
-      c.fov = this.fovNow; c.aspect = this.w / this.h; c.position.set(...this.eye); c.lookAt(...add(this.eye, this.forward)); c.updateProjectionMatrix(); c.updateMatrixWorld(); if (this.cut) slant(c, this.cut);
+      c.far = Viewport.far; c.fov = this.fovNow; c.aspect = this.w / this.h; c.position.set(...this.eye); c.up.set(...(this.tilt ?? [0, 0, 1] as Vec3)); c.lookAt(...add(this.eye, this.forward)); c.updateProjectionMatrix(); c.updateMatrixWorld(); if (this.cut) slant(c, this.cut);
       return c;
     }
     const o = this.ortho, a = this.w / 2 / this.zoom, b = this.h / 2 / this.zoom;

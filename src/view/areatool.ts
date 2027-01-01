@@ -1,4 +1,4 @@
-import { areaOf, areasOf, freeName, withAreas } from '../core/area';
+import { apart, areaOf, areasOf, freeName, pickedOf, withAreas, withPicked } from '../core/area';
 import { type Box, boxCenter, type Vec3 } from '../core/math';
 import { geoOf } from '../core/solid';
 import type { Editor, Pointer } from './editor';
@@ -16,13 +16,18 @@ export class AreaTool implements Tool {
   get box(): Box | null { return this.live ?? areaOf(this.ed.doc.meta); }
   leave() { this.live = this.from = this.hot = null; }
   get areas() { return areasOf(this.ed.doc.meta); }
+  /** Which areas are compiled together, the chosen one first. */
+  get picked() { return pickedOf(this.ed.doc.meta); }
+  /** Adds an area to the ones that are compiled, or takes it out. */
+  toggle(i: number) { const l = this.picked; this.pick(l.includes(i) ? l.filter((x) => x !== i) : [...l, i]); }
+  pick(want: number[]) { this.ed.doc.edit('Choose areas', (t) => { t.meta = withPicked(t.meta, want); }); }
   /** Changes the box of the chosen area, or makes a new one when none is chosen. Null removes the chosen one. */
   set(b: Box | null) {
     const { list, at } = this.areas, l = b ? (at < 0 ? [...list, { name: freeName(list), box: b }] : list.map((a, i) => (i === at ? { ...a, box: b } : a))) : list.filter((_, i) => i !== at);
     this.ed.doc.edit(b ? 'Choose area' : 'Remove area', (t) => { t.meta = withAreas(t.meta, l, b ? (at < 0 ? l.length - 1 : at) : -1); });
   }
   /** Chooses a named area. With -1 none is chosen, so the next one drawn is new. */
-  choose(i: number) { const { list } = this.areas; this.ed.doc.edit(i < 0 ? 'Choose no area' : 'Choose area', (t) => { t.meta = withAreas(t.meta, list, i); }); }
+  choose(i: number) { const { list } = this.areas, stay = this.picked.includes(i); this.ed.doc.edit(i < 0 ? 'Choose no area' : 'Choose area', (t) => { t.meta = stay ? withAreas(t.meta, list, i) : withPicked(t.meta, i < 0 ? [] : [i]); }); }
   rename(name: string) { const { list, at } = this.areas, n = name.trim(); if (at < 0 || !n || list.some((a, i) => i !== at && a.name.toLowerCase() === n.toLowerCase())) { if (n && at >= 0) this.ed.say('Another area has that name.', true); this.ed.notify(); return; } this.ed.doc.edit('Rename area', (t) => { t.meta = withAreas(t.meta, list.map((a, i) => (i === at ? { ...a, name: n } : a)), at); }); }
   /** Puts the box around the selection, with room for its walls. */
   fit() {
@@ -76,11 +81,12 @@ export class AreaTool implements Tool {
     if (e.key === 'Delete' && this.box) { this.set(null); return true; } return false;
   }
   draw(c: CanvasRenderingContext2D, v: Viewport) {
-    const { list, at } = this.areas; list.forEach((a, i) => { if (i === at) return; boxLines(c, v, a.box, '#8a8f98', undefined, [6, 4]); const p = v.project([(a.box.min[0] + a.box.max[0]) / 2, (a.box.min[1] + a.box.max[1]) / 2, a.box.max[2]]); if (p) label(c, a.name, p[0], p[1]); });
+    const { list, at } = this.areas, on = this.picked; list.forEach((a, i) => { if (i === at) return; boxLines(c, v, a.box, on.includes(i) ? ACCENT : '#8a8f98', undefined, [6, 4]); const p = v.project([(a.box.min[0] + a.box.max[0]) / 2, (a.box.min[1] + a.box.max[1]) / 2, a.box.max[2]]); if (p) label(c, a.name, p[0], p[1]); });
     const b = this.box; if (!b) return;
     if (v.flat) {
-      const p = v.project(b.min)!, q = v.project(b.max)!, x = Math.min(p[0], q[0]), y = Math.min(p[1], q[1]), w = Math.abs(p[0] - q[0]), h = Math.abs(p[1] - q[1]);
-      c.save(); c.fillStyle = 'rgba(0, 0, 0, 0.45)'; c.beginPath(); c.rect(0, 0, v.w, v.h); c.rect(x, y, w, h); c.fill('evenodd'); c.restore();
+      // Seen from the side, areas behind each other overlap, so depth is left out before they are taken apart.
+      const flat = (q: Box): Box => { const r: Box = { min: [...q.min], max: [...q.max] }; r.min[v.axes[2]] = 0; r.max[v.axes[2]] = 1; return r; };
+      c.save(); c.fillStyle = 'rgba(0, 0, 0, 0.45)'; c.beginPath(); c.rect(0, 0, v.w, v.h); for (const r of apart([b, ...on.filter((i) => i !== at).map((i) => list[i].box)].map(flat))) { const p = v.project(r.min)!, q = v.project(r.max)!; c.rect(Math.min(p[0], q[0]), Math.min(p[1], q[1]), Math.abs(p[0] - q[0]), Math.abs(p[1] - q[1])); } c.fill('evenodd'); c.restore();
     }
     boxLines(c, v, b, ACCENT); for (const g of this.grips(v, b)) handle(c, v.project(g.at), this.hot && String(this.hot.sides) === String(g.sides) && this.hot.sides.length ? ACCENT : undefined, v.flat ? 4 : 5);
     if (this.live) { const top = v.project([(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, b.max[2]]); if (top) label(c, b.max.map((x, i) => Math.round(x - b.min[i])).join(' x '), top[0], top[1] - 16); }

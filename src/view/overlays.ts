@@ -14,7 +14,7 @@ const moved = (l: Piece[], m: Mat): Piece[] => l.map((p) => ({ pts: p.pts.map((q
 
 /** Draws overlays where they lie on their surfaces. */
 export class Overlays {
-  private group = new THREE.Group(); private key = ''; private decals = false; private index = new Map<number, number>(); private indexed: unknown = null; private inside = new WeakMap<MapData, Item[]>(); private lineMat = new THREE.LineBasicMaterial({ color: 0x4d9be6 });
+  private group = new THREE.Group(); private key = ''; private decals = false; private index = new Map<number, number>(); private indexed: unknown = null; private inside = new WeakMap<MapData, Item[]>(); private marks = new WeakMap<MapData, { all: Entity[]; done: number; l: Item[] }>(); private lineMat = new THREE.LineBasicMaterial({ color: 0x4d9be6 });
   /** What each overlay covers now, for picking. */
   pieces = new Map<number, Piece[]>(); private cache = new Map<number, { e: Entity; on: (Solid | undefined)[]; pieces: Piece[] }>();
   constructor(private lib: Library, private scene: MapScene) { this.group.matrixAutoUpdate = false; }
@@ -63,7 +63,13 @@ export class Overlays {
   private take(out: Item[], data: MapData | null | undefined, m: Mat, depth: number) {
     if (!data || depth > 6) return;
     let l = this.inside.get(data); const ents = data.objects.filter((o): o is Entity => o.kind === 'entity' && o.ed.shown);
-    if (!l) { const own = ents.filter(isOverlay); l = []; if (own.length) { const find = sideIndex(data.objects.filter((o): o is Solid => o.kind === 'solid')); for (const e of own) { const w = readOverlay(e); if (w) l.push({ mat: w.material, order: w.order, pieces: piecesOf(w, find) }); } } this.inside.set(data, l); }
+    if (!l) { const own = ents.filter(isOverlay), marks = ents.filter(isDecal); l = []; if (own.length) { const find = sideIndex(data.objects.filter((o): o is Solid => o.kind === 'solid')); for (const e of own) { const w = readOverlay(e); if (w) l.push({ mat: w.material, order: w.order, pieces: piecesOf(w, find) }); } } this.inside.set(data, l); if (marks.length) this.marks.set(data, { all: marks, done: -1, l: [] }); }
+    const k = this.marks.get(data);
+    if (k) {
+      // How big a decal is comes from its material, so it is worked out again until everything is loaded.
+      this.decals = true; if (k.done !== this.lib.work.done) { k.done = this.lib.work.done; const map = new Map(data.objects.map((o) => [o.uid, o])), d = { objects: map, shown: (u: number) => map.get(u) }, find = sideIndex(data.objects.filter((o): o is Solid => o.kind === 'solid')); k.l = k.all.flatMap((e) => { const { at, material } = readDecal(e); if (!material) return []; const t = this.lib.material(material), z = t.vmt?.decalScale ?? 0.25, w = decalPicture(at, material, [t.width * z, t.height * z], d); return w ? [{ mat: material, order: 0, pieces: piecesOf(w, find) }] : []; }); }
+      for (const i of k.l) out.push({ ...i, pieces: moved(i.pieces, m) });
+    }
     for (const i of l) out.push({ ...i, pieces: moved(i.pieces, m) });
     for (const e of ents) if (classOf(e) === 'func_instance') this.take(out, this.lib.instanceOf(this.scene.mapPath, e), compose(m, this.scene.visual(e).mat), depth + 1);
   }

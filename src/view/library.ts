@@ -12,15 +12,18 @@ import type { Vec3 } from '../core/math';
 import { readVMF } from '../core/vmf';
 import type { MapData } from '../core/vmf';
 import { OneShader } from './shader';
-import { cutOf, cutOut, readVMT, texPath, type Vmt } from '../core/vmt';
+import { runner } from '../core/proxies';
+import { cutOf, cutOut, type Grain, readVMT, texPath, type Vmt } from '../core/vmt';
 import { readRad } from '../light/lights';
 import { HDR, UNDO } from './film';
 import { CAST, LIGHT, LIGHT_GLSL } from './lights';
 import { CUBES, CUBES_GLSL } from './mirrors';
 import { FIELD_GLSL, fieldUniforms, LAYER_GLSL, WATER, WATER_GLSL, waterUniforms } from './water';
+import { SCREEN } from './monitors';
 import { BEHIND, CLEAR, GLASS_GLSL, LEVEL } from './glass';
 import { Sounds } from './sound';
 import { type Entity, isTool, keyOf } from '../core/model';
+import { type MadeFor, madeFor } from '../core/propuse';
 import { fixedSize, SIZED, stretches } from '../core/resize';
 import { SCALE } from './anchor';
 import { drawnAs, FMT, isBlock, readVTF, toRGBA, unblock } from '../core/vtf';
@@ -28,30 +31,36 @@ import { drawnAs, FMT, isBlock, readVTF, toRGBA, unblock } from '../core/vtf';
 const VERT = /* glsl */`
 attribute float blend;
 attribute vec4 tint;
-varying vec2 vUv; varying vec3 vN; varying float vB; varying vec3 vP; varying vec4 vT; varying float vKin;
-uniform vec2 uInv; uniform mat3 uTm;
+varying vec2 vUv; varying vec3 vN; varying float vB; varying vec3 vP; varying vec4 vT; varying float vKin; varying vec2 vRaw;
+uniform vec2 uInv; uniform mat3 uTm; uniform vec4 uSway; uniform vec3 uWind;
 void main() {
+  vRaw = uv * uInv;
   vUv = (uTm * vec3(uv * uInv, 1.0)).xy; vB = blend;
   vT = vec4(1.0 - tint.rgb, tint.a);
   if (instanceColor.r >= 0.0) { float hid = floor(instanceColor.r / 4.0); vT = vec4(instanceColor.r - hid * 4.0, instanceColor.gb, 1.0 - hid / 63.0); }
   vec4 p = vec4(position, 1.0); vec3 n = normal;
   vKin = 0.0; if (instanceMatrix[0].w < 0.5) { vKin = 1.0; p = instanceMatrix * p; mat3 t = mat3(instanceMatrix); n = t * (n / max(vec3(dot(t[0], t[0]), dot(t[1], t[1]), dot(t[2], t[2])), 1e-6)); }
   p = modelMatrix * p; mat3 w = mat3(modelMatrix); n = w * (n / max(vec3(dot(w[0], w[0]), dot(w[1], w[1]), dot(w[2], w[2])), 1e-6));
+  // A plant leans with the wind, more toward its top, and each one in its own time.
+  if (uSway.x > 0.0) { vec3 o = (modelMatrix * (vKin > 0.5 ? instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0) : vec4(0.0, 0.0, 0.0, 1.0))).xyz; float t = uWind.z * uSway.y + dot(o.xy, vec2(0.013, 0.021)), k = pow(clamp(((p.z - o.z) / max(uSway.z, 1.0) - uSway.w) / max(1.0 - uSway.w, 0.01), 0.0, 1.0), 1.5); p.xy += uWind.xy * uSway.x * k * (0.6 + 0.3 * sin(t * 1.7) + 0.1 * sin(t * 5.3 + p.z * 0.02)); }
   vN = n; vP = p.xyz;
   gl_Position = projectionMatrix * viewMatrix * p;
 }`;
 /** How much fog is in the way. The game squares it, so nearby things stay clear. */
 export const FOG_GLSL = 'uniform vec4 uFogAt; uniform vec3 uFogCol; float fogged(vec3 p) { float f = min(uFogAt.z, clamp((distance(cameraPosition, p) - uFogAt.x) / (uFogAt.y - uFogAt.x), 0.0, 1.0)); return f * f; }\n';
 const FRAG = FOG_GLSL + /* glsl */`
-varying vec2 vUv; varying vec3 vN; varying float vB; varying vec3 vP; varying vec4 vT; varying float vKin;
+varying vec2 vUv; varying vec3 vN; varying float vB; varying vec3 vP; varying vec4 vT; varying float vKin; varying vec2 vRaw; uniform mat3 uBumpTm; uniform float uBumpOwn; uniform vec4 uShine;
 uniform float uAdd; uniform float uRoom; uniform vec3 uLo; uniform vec3 uHi;
 uniform sampler2D map; uniform sampler2D map2; uniform sampler2D map3; uniform vec2 uOver; uniform float uDetail; uniform vec4 uGlowTint; uniform vec4 uColor; uniform float uCut; uniform float uBlend; uniform float uSel; uniform float uFlat; uniform float uOpaque; uniform float uGhost; uniform float uSeam; uniform float uGlow; uniform float uShade; uniform float uHdr;
-${LIGHT_GLSL}${CUBES_GLSL}
+${LIGHT_GLSL.replace('vec3 glint(float m) { return vec3(pow(m, tight.x)); }', () => 'uniform sampler2D uEnvMask; uniform float uSheen; float leaning = 0.0;\nvec3 glint(float m) { float k = pow(m, tight.x); vec3 r = vec3(k); if (uSheen > 0.5) r *= textureLod(uEnvMask, clamp(vec2(k, leaning), 0.01, 0.99), 0.0).rgb; return r; }')}${CUBES_GLSL}
+uniform mat3 uFineTm; uniform vec4 uFineTint; uniform vec4 uGlowRim;
+/** Where the fine pattern is read: laid out by itself, or following the texture. */
+vec2 fineAt() { return (uFineTm * vec3(uFineTint.w > 0.5 ? vRaw : vUv, 1.0)).xy; }
 uniform sampler2D uMixTex; uniform vec2 uMix; uniform vec4 uPhong; uniform vec3 uRanges; uniform vec2 uEdge; uniform float uWrap;
-uniform float uHdrEnv; uniform float uTintBy; uniform sampler2D uBumpTex; uniform vec2 uBump; uniform samplerCube uEnv; uniform sampler2D uEnvMask; uniform vec4 uEnvTint; uniform vec4 uEnvHow;
+uniform float uHdrEnv; uniform float uTintBy; uniform sampler2D uBumpTex; uniform vec2 uBump; uniform samplerCube uEnv; uniform vec4 uEnvTint; uniform vec4 uEnvHow;
 /** Mixes the fine pattern into the surface's color. The numbers are the game's own ways of doing it. */
 vec3 fine(vec3 c, float open) {
-  vec4 d = texture2D(map3, vUv * uOver.x); vec3 l = pow(d.rgb, vec3(2.2)); int m = int(uDetail + 0.5) - 1;
+  vec4 d = texture2D(map3, fineAt()); vec3 l = pow(d.rgb, vec3(2.2)) * uFineTint.rgb; d.rgb *= uFineTint.rgb; int m = int(uDetail + 0.5) - 1;
   if (m == 0) return c * mix(vec3(1.0), 2.0 * d.rgb, uOver.y);
   if (m == 1) return c + l * uOver.y;
   if (m == 2) return mix(c, l, d.a * uOver.y);
@@ -66,7 +75,7 @@ vec4 relief(vec3 N, vec4 b) {
   vec3 p1 = dFdx(vP), p2 = dFdy(vP); vec2 t1 = dFdx(vUv), t2 = dFdy(vUv); float w = t1.x * t2.y - t2.x * t1.y; if (abs(w) < 1e-12) return vec4(N, 1.0);
   vec3 T = (p1 * t2.y - p2 * t1.y) * sign(w), B = (p2 * t1.x - p1 * t2.x) * sign(w); T = normalize(T - N * dot(N, T)); B = normalize(B - N * dot(N, B)); vec3 q; float open = 1.0;
   if (uBump.x > 2.5) { q.xy = b.xy * 2.0 - 1.0; q.z = sqrt(max(0.0, 1.0 - dot(q.xy, q.xy))); }
-  else if (uBump.x > 1.5) { if (uDetail > 10.5 && uDetail < 11.5) b.xyz *= 2.0 * texture2D(map3, vUv * uOver.x).rgb; q = vec3(0.8164966, 0.0, 0.5773503) * b.x + vec3(-0.4082483, 0.7071068, 0.5773503) * b.y + vec3(-0.4082483, -0.7071068, 0.5773503) * b.z; open = (b.x + b.y + b.z) * uBump.y; }
+  else if (uBump.x > 1.5) { if (uDetail > 10.5 && uDetail < 11.5) b.xyz *= 2.0 * texture2D(map3, fineAt()).rgb; q = vec3(0.8164966, 0.0, 0.5773503) * b.x + vec3(-0.4082483, 0.7071068, 0.5773503) * b.y + vec3(-0.4082483, -0.7071068, 0.5773503) * b.z; open = (b.x + b.y + b.z) * uBump.y; }
   else q = b.xyz * 2.0 - 1.0;
   q = normalize(q + vec3(0.0, 0.0, 1e-4)); return vec4(normalize(T * q.x + B * q.y + N * max(q.z, 0.05)), open);
 }
@@ -107,12 +116,13 @@ void main() {
   float s = a.x * 0.76 + a.y * 0.88 + a.z * (n.z > 0.0 ? 1.0 : 0.6);
   // Light models show the light's own color, not the light that falls on them.
   bool lamp = vT.g > 3.5; vec3 c = lamp ? t.rgb * mix(s, 1.0, 0.4) : t.rgb * uColor.rgb * mix(s, 1.0, max(uFlat, uShade));
-  vec3 part = clamp(glow, 0.0, 1.0), shine = pow(t.rgb, vec3(2.2)) * uColor.rgb * uGlowTint.rgb * max(vec3(1.0), glow), extra = uOver.y > 0.0 && uDetail < 0.5 ? pow(texture2D(map3, vUv * uOver.x).rgb, vec3(2.2)) * uOver.y : vec3(0.0);
+  vec3 part = clamp(glow, 0.0, 1.0), shine = pow(t.rgb, vec3(2.2)) * uColor.rgb * uGlowTint.rgb * max(vec3(1.0), glow), extra = uOver.y > 0.0 && uDetail < 0.5 ? pow(texture2D(map3, fineAt()).rgb, vec3(2.2)) * uFineTint.rgb * uOver.y : vec3(0.0);
+  if (uGlowRim.x != 0.0 || uGlowRim.w != 1.0) { part *= clamp(pow(abs(dot(n, normalize(cameraPosition - vP))), uGlowRim.z) * uGlowRim.x + uGlowRim.y, 0.0, 1.0); shine *= uGlowRim.w; }
   if (uLit > 0.5 && uFlat < 0.1 && !lamp) {
     vec3 N = dot(n, cameraPosition - vP) < 0.0 ? -n : n, albedo = pow(t.rgb, vec3(2.2)) * uColor.rgb, spec = vec3(0.0); float open = 1.0; vec4 bt = vec4(0.5, 0.5, 1.0, 1.0); vec3 F = N;
-    if (uBump.x > 0.5) { bt = tex(uBumpTex, a); if (uMix.y > 0.5) bt = mix(bt, tex(uEnvMask, a), seam); vec4 r = relief(N, bt); N = r.xyz; open = r.w; }
+    if (uBump.x > 0.5) { bt = uBumpOwn > 0.5 ? texture2D(uBumpTex, (uBumpTm * vec3(vRaw, 1.0)).xy) : tex(uBumpTex, a); if (uMix.y > 0.5) bt = mix(bt, tex(uEnvMask, a), seam); vec4 r = relief(N, bt); N = r.xyz; open = r.w; }
     vec3 I = normalize(vP - cameraPosition), R = reflect(I, N); float turned = 1.0 - max(0.0, -dot(I, N)), ring = turned * turned, rise = ring > 0.5 ? mix(uRanges.y, uRanges.z, ring * 2.0 - 1.0) : mix(uRanges.x, uRanges.y, ring * 2.0);
-    wrapped = uWrap; if (uPhong.x > 0.0) { shiny = 1.0; mirrorOf = R; tight = vec2(uPhong.y > 0.0 ? uPhong.y : 1.0 + 149.0 * texture2D(uMixTex, vUv).r, uEdge.x); }
+    leaning = rise; wrapped = uWrap; if (uPhong.x > 0.0) { shiny = 1.0; mirrorOf = R; tight = vec2(uPhong.y > 0.0 ? uPhong.y : 1.0 + 149.0 * texture2D(uMixTex, vUv).r, uEdge.x); }
     if (uDetail > 0.5) albedo = fine(albedo, base.a);
     vec3 light = lightAt(vP, N) * open;
     if (uEnvHow.x > 0.5) {
@@ -121,7 +131,8 @@ void main() {
       spec *= mix(vec3(1.0), clamp(light, 0.0, 1.0), uEnvHow.z) * mix(pow(1.0 - max(0.0, -dot(I, F)), 5.0), 1.0, uEnvHow.w) * mix(1.0, rise, uPhong.w);
     }
     if (shiny > 0.5) {
-      vec3 top = hot * uPhong.x * rise * (uPhong.z < 1.5 ? 1.0 : uPhong.z < 2.5 ? bt.a : base.a);
+      float where = uPhong.z < 1.5 ? 1.0 : uPhong.z < 2.5 ? bt.a : uPhong.z < 3.5 ? base.a : dot(base.rgb, vec3(0.299, 0.587, 0.114)); if (uShine.w > 0.5) where = 1.0 - where;
+      vec3 top = hot * uPhong.x * (uSheen > 0.5 ? 1.0 : rise) * where * (uShine.x < 0.0 ? mix(vec3(1.0), pow(base.rgb, vec3(2.2)), uPhong.y > 0.0 ? 1.0 : texture2D(uMixTex, vUv).g) : uShine.rgb);
       if (uEdge.y > 0.0) { float k = ring * ring; top = max(top, rimmed * k) + (uGridOn > 0.5 ? bounced(vP, -I) : vec3(0.0)) * uEdge.y * clamp(k * N.z, 0.0, 1.0); }
       spec += top;
     }
@@ -160,12 +171,16 @@ export const FOG = { uFogAt: { value: new THREE.Vector4() }, uFogCol: { value: n
 export const SKYBOX = { uRoom: { value: 0 }, uLo: { value: new THREE.Vector3() }, uHi: { value: new THREE.Vector3() } };
 /** 1 while a flat view is being drawn. Shared by every material. */
 export const GHOST = { value: 0 };
+/** Which way the map's wind blows and how hard, and the time. Shared by every material. */
+export const WIND = { value: new THREE.Vector3() };
 /** 1 draws textures without shading, 2 draws plain lines. Shared by every material. */
 export const SHADE = { value: 0 };
 /** What every surface and model is drawn with. */
 export const surface = (sel: number) => new OneShader(VERT, FRAG, { uniforms: {
       map: { value: LOADING }, map2: { value: LOADING }, map3: { value: LOADING }, uBumpTex: { value: LOADING }, uBump: { value: new THREE.Vector2() }, uDetail: { value: 0 }, uEnv: { value: null }, uMixTex: { value: LOADING }, uMix: { value: new THREE.Vector2() }, uPhong: { value: new THREE.Vector4() }, uRanges: { value: new THREE.Vector3(0, 0.5, 1) }, uEdge: { value: new THREE.Vector2(4, 0) }, uWrap: { value: 0 }, ...CUBES, uEnvMask: { value: LOADING }, uEnvTint: { value: new THREE.Vector4() }, uEnvHow: { value: new THREE.Vector4() }, uHdrEnv: { value: 0 }, uTintBy: { value: 0 }, uOver: { value: new THREE.Vector2(1, 0) }, uGlowTint: { value: new THREE.Vector4(1, 1, 1, 1) }, uInv: { value: new THREE.Vector2(1 / 64, 1 / 64) }, uColor: { value: new THREE.Vector4(1, 1, 1, 1) },
-      uCut: { value: 0 }, uBlend: { value: 0 }, uSel: { value: sel }, uFlat: { value: 0 }, uOpaque: { value: 1 }, uGhost: GHOST, uShade: SHADE, uHdr: HDR, uTm: { value: new THREE.Matrix3() }, uSeam: { value: 0 }, uGlow: { value: 0 }, uAdd: { value: 0 }, ...LIGHT, ...FOG, ...SKYBOX } });
+      uCut: { value: 0 }, uBlend: { value: 0 }, uSel: { value: sel }, uFlat: { value: 0 }, uOpaque: { value: 1 }, uGhost: GHOST, uShade: SHADE, uHdr: HDR, uTm: { value: new THREE.Matrix3() }, uSeam: { value: 0 }, uGlow: { value: 0 }, uAdd: { value: 0 }, uSway: { value: new THREE.Vector4() }, uWind: WIND, uBumpTm: { value: new THREE.Matrix3() }, uBumpOwn: { value: 0 }, uFineTm: { value: new THREE.Matrix3() }, uFineTint: { value: new THREE.Vector4(1, 1, 1, 0) }, uGlowRim: { value: new THREE.Vector4(0, 1, 1, 1) }, uSheen: { value: 0 }, uShine: { value: new THREE.Vector4(1, 1, 1, 0) }, uRampOn: { value: 0 }, uRamp: { value: Array.from({ length: 16 }, () => new THREE.Vector3(1, 1, 1)) }, ...LIGHT, ...FOG, ...SKYBOX } });
+/** Places a material's fine pattern. */
+function laid(u: Record<string, THREE.IUniform>, d: { scale: number } & Grain) { const a = d.at ?? [1, 0, 0, 0, 1, 0], x = d.scale, y = d.tall ?? x; u.uFineTm.value.set(a[0] * x, a[1] * x, a[2] * x, a[3] * y, a[4] * y, a[5] * y, 0, 0, 1); u.uFineTint.value.set(...(d.tint ?? [1, 1, 1] as const), d.at ? 1 : 0); }
 /** A surface with some of its shader changed. */
 export const surfaceWith = (vert: string | null, change: (frag: string) => string) => new OneShader(vert ?? VERT, change(FRAG), { uniforms: surface(0).uniforms });
 /** The same surface with the game's water in it. Only used by water, so other maps never build it. */
@@ -174,7 +189,7 @@ const LAYER_FRAG = FRAG.replace('void main() {', () => LAYER_GLSL + 'void main()
 const FIELD_FRAG = FRAG.replace('void main() {', () => FIELD_GLSL + 'void main() {').replace('  vec3 n = normalize(vN), a = n * n;', (s) => '  if (field()) return;\n' + s);
 const GLASS_FRAG = FRAG.replace('void main() {', () => GLASS_GLSL + 'void main() {').replace('  vec3 n = normalize(vN), a = n * n;', (s) => '  if (glass()) return;\n' + s);
 export interface Mat { name: string; vmt: Vmt | null; state: 'loading' | 'ok' | 'missing'; width: number; height: number; normal: THREE.ShaderMaterial; selected: THREE.ShaderMaterial; model: THREE.ShaderMaterial; modelSel: THREE.ShaderMaterial; /** How much light it gives back, per colour. */ reflect: [number, number, number]; /** For overlays: drawn over the surface below. */ decal: THREE.ShaderMaterial; ready: Promise<void> }
-export interface ModelRes { path: string; mdl: Mdl; /** How a copy of it can be sized: in any direction, only evenly, or not at all. */ grows: 'any' | 'even' | null; geos: { geo: THREE.BufferGeometry; material: number }[]; matNames: (skin: number) => string[]; /** The animation it is shown in. `rest` is the frame it stands still in. */ clip?: Clip & { rest: number }; shown?: number; /** It is moving now. */ running?: boolean; /** Where things can be attached, with the pose it is shown in and the one it starts in, which is when the game attaches things. */ spots: Spot[]; pose: M34[] | null; still: M34[] | null; /** False once it went out of view. */ drawn?: boolean }
+export interface ModelRes { path: string; mdl: Mdl; /** How a copy of it can be sized: in any direction, only evenly, or not at all. */ grows: 'any' | 'even' | null; made: MadeFor; geos: { geo: THREE.BufferGeometry; material: number }[]; matNames: (skin: number) => string[]; /** The animation it is shown in. `rest` is the frame it stands still in. */ clip?: Clip & { rest: number }; shown?: number; /** It is moving now. */ running?: boolean; /** Where things can be attached, with the pose it is shown in and the one it starts in, which is when the game attaches things. */ spots: Spot[]; pose: M34[] | null; still: M34[] | null; /** False once it went out of view. */ drawn?: boolean }
 
 const ROOT = 'materials/';
 export class Library {
@@ -332,6 +347,8 @@ export class Library {
       const bend = v?.tint && tg && t ? undefined : v?.bend, [bn, bt] = await Promise.all([pic(bend?.normal), pic(bend?.tex)]);
       const fl = v?.field, [ff, fb, fo] = await Promise.all([pic(fl?.flow), pic(fl?.bounds), pic(fl?.noise)]); if (fb) fb.tex.wrapS = fb.tex.wrapT = THREE.ClampToEdgeWrapping;
       const ly = v?.layers, [l1, l2] = await Promise.all([pic(ly?.drift), pic(ly?.flicker)]);
+      const sheen = v?.phong?.warp ? await this.texture(v.phong.warp) : null;
+      const ramp = v?.ramp ? await this.strip(v.ramp).catch(() => null) : null;
       if (this.mats.get(k) !== m) return;
       m.vmt = v;
       if (!v || (!t && v.base && !v.shader.includes('water'))) {
@@ -341,6 +358,8 @@ export class Library {
         m.state = 'ok';
         if (t) { m.width = t.w; m.height = t.h; m.reflect = t.reflect; }
         if (wz) { m.width = wz.w; m.height = wz.h; }
+        // A picture from a render target starts at its lower edge.
+        if (v.camera) { this.screens = true; m.width = m.height = 256; const q = v.transform ?? [1, 0, 0, 0, 1, 0]; v.transform = [q[0], q[1], q[2], -q[3], -q[4], 1 - q[5]]; }
         if (v?.reflect) m.reflect = v.reflect;
         const tint = !!(v.tint && tg && t), water = !tint && (v.shader.includes('water') || v.shader.includes('refract'));
         set((u, x, model) => {
@@ -355,22 +374,27 @@ export class Library {
           else if (v.glow && (tg || (!v.glowMask && t?.alpha))) { u.uGlow.value = tg ? 2 : 1; if (tg) u.map2.value = tg.tex; }
           u.uTintBy.value = v.tintOnly === 'alpha' ? 1 : v.tintOnly === 'none' ? 2 : 0;
           if (v.second && tg) u.uGlowTint.value.set(0, 0, v.second.scale, 0); else u.uGlowTint.value.set(...(v.glowTint ?? [1, 1, 1]), v.glowGain);
-          if (t3 && v.over) { u.map3.value = t3.tex; u.uOver.value.set(v.over.scale, v.over.gain); }
-          else if (t3 && v.detail) { u.map3.value = t3.tex; u.uOver.value.set(v.detail.scale, v.detail.gain); u.uDetail.value = v.detail.mode + 1; }
+          if (t3 && v.over) { u.map3.value = t3.tex; u.uOver.value.set(v.over.scale, v.over.gain); laid(u, v.over); }
+          else if (t3 && v.detail) { u.map3.value = t3.tex; u.uOver.value.set(v.detail.scale, v.detail.gain); laid(u, v.detail); u.uDetail.value = v.detail.mode + 1; }
           if (tb && v.bump) { u.uBumpTex.value = tb.tex; u.uBump.value.set(v.bump.self ? 2 : tb.format === FMT.ATI2N ? 3 : 1, 0.5773503); }
           if (te && v.env) { const e = v.env; u.uEnv.value = te.tex; u.uHdrEnv.value = te.hdr ? 1 : 0; u.uEnvTint.value.set(...e.tint, e.contrast); if (tm) u.uEnvMask.value = tm.tex; u.uEnvHow.value.set(e.mask === 'bump' ? (tb ? 2 : 1) : e.mask === 'base' ? 3 : e.mask === 'own' && tm ? 4 : 1, e.saturation, e.light, e.fresnel); }
           if (v.room) { const e = v.room, k = { all: 1, bump: tb || bn ? 2 : 1, base: 3, own: tr ? 4 : 1, solid: 5 }[e.mask]; u.uHdrEnv.value = 2; u.uEnvTint.value.set(...e.tint, e.contrast); if (tr) u.uEnvMask.value = tr.tex; u.uEnvHow.value.set(k, e.saturation, e.light, e.fresnel); }
-          if (v.phong) { const q = v.phong; u.uPhong.value.set(q.boost, tx || q.size ? q.size : 150, q.mask === 'bump' && tb ? 2 : q.mask === 'base' ? 3 : 1, q.fresnel); if (tx) u.uMixTex.value = tx.tex; u.uRanges.value.set(...q.ranges); if (q.edge) u.uEdge.value.set(q.edge.size, q.edge.gain); }
+          if (v.phong) { const q = v.phong; u.uPhong.value.set(q.boost, tx || q.size ? q.size : 150, q.mask === 'bump' && tb ? 2 : q.mask === 'base' ? 3 : q.mask === 'bright' ? 4 : 1, q.fresnel); u.uShine.value.set(...(q.tint === 'own' ? [-1, 0, 0] as const : q.tint ?? [1, 1, 1] as const), q.flip ? 1 : 0); if (tx) u.uMixTex.value = tx.tex; u.uRanges.value.set(...q.ranges); if (q.edge) u.uEdge.value.set(q.edge.size, q.edge.gain); }
+          if (sheen && !tm && !tr && !t2b) { u.uSheen.value = 1; u.uEnvMask.value = sheen.tex; }
+          if (v.glowRim) { const [lo, hi, k] = v.glowRim, b = hi ? lo / hi : 0; u.uGlowRim.value.set(1 - b, b, k, hi); }
           if (v.wrap) u.uWrap.value = 1;
+          if (ramp && model) { u.uRampOn.value = 1; u.uRamp.value = ramp; x.userData.ramp = true; }
+          if (tb && v.bumpAt) { u.uBumpOwn.value = 1; u.uBumpTm.value.set(...v.bumpAt as [number, number, number, number, number, number], 0, 0, 1); }
+          if (v.sway && model) { u.uSway.value.set(v.sway.by, v.sway.rate, v.sway.high, v.sway.from); this.sways = true; }
           if (t2 && !model) { u.map2.value = t2.tex; u.uBlend.value = 1; if (tx && v.seam) { u.uMixTex.value = tx.tex; u.uMix.value.x = 1; } if (t2b) { u.uEnvMask.value = t2b.tex; u.uMix.value.y = 1; } }
           const c = v.energy ?? v.color ?? [1, 1, 1];
           u.uColor.value.set(...(water ? [0.25, 0.5, 0.6] as const : c), water ? 0.6 : v.alpha);
-          const glass = v.translucent || v.additive || v.alpha < 1 || water;
+          const glass = v.translucent || v.additive || v.alpha < 1 || water || !!v.live?.steps.some((s) => s.with.resultvar?.toLowerCase() === '$alpha');
           u.uCut.value = v.alphatest ? v.cut : glass ? 0.004 : 0;
           u.uOpaque.value = glass || v.alphatest ? 0 : 1;
-          u.uFlat.value = tint ? 1 : /^(unlit|black)/.test(v.shader) || (v.shader === 'solidenergy' && !v.energy) ? 1 : v.energy ? 0.7 : 0;
-          // A material without a picture is one plain colour. A camera's picture only exists in the game, so its screen is dark.
-          if (!t && !water) { u.map.value = CLEAR; if (v.shader === 'black') u.uColor.value.set(0, 0, 0, 1); else if (v.camera) u.uColor.value.set(0.12, 0.14, 0.15, 1); }
+          u.uFlat.value = tint || v.camera ? 1 : /^(unlit|black)/.test(v.shader) || (v.shader === 'solidenergy' && !v.energy) ? 1 : v.energy ? 0.7 : 0;
+          // A material without a picture is one plain colour. A monitor shows what a camera in the map sees.
+          if (!t && !water) { u.map.value = CLEAR; if (v.shader === 'black') u.uColor.value.set(0, 0, 0, 1); else if (v.camera) u.map = SCREEN; }
           x.transparent = glass; x.depthWrite = !glass; x.side = v.nocull ? THREE.DoubleSide : THREE.FrontSide;
           if (wet && wn && !model) {
             Object.assign(u, waterUniforms()); x.fragmentShader = x.fragmentShader.replace(FRAG, () => WATER_FRAG); x.userData.water = true; x.userData.mirrors = !!wet.mirror && wet.above; x.depthWrite = true;
@@ -394,29 +418,40 @@ export class Library {
         });
       }
       if ((wet && wn) || (fl && ff)) this.wet = true;
-      if (v && (t || v.camera) && m.state === 'ok' && (v.scroll || v.fps || v.second?.scroll)) void this.animate(m, v);
+      if (v && (t || v.camera) && m.state === 'ok' && (v.scroll || v.fps || v.second?.scroll || v.live)) void this.animate(m, v);
       this.onReady('material', k);
     })(); this.track(m.ready);
     return m;
   }
 
   private wet = false;
-  private moving = new Map<string, { m: Mat; frames: THREE.Texture[] }>();
+  /** True once something shows a camera's picture. */ screens = false;
+  private moving = new Map<string, { m: Mat; frames: THREE.Texture[]; run?: ReturnType<typeof runner> }>();
+  /** True once a plant that bends in the wind is loaded. */ private sways = false;
+  /** Sixteen colours from left to right along a picture. */
+  private async strip(path: string): Promise<THREE.Vector3[] | null> {
+    const b = await window.api.read(ROOT + path + '.vtf'); if (!b) return null; const v = await readVTF(b, 256, (d, m) => window.api.inflate(d.slice(), m)), m = v.mips[0], px = isBlock(v.format) ? unblock(m, v.format) : toRGBA(m, v.format), y = m.height >> 1;
+    return Array.from({ length: 16 }, (_, i) => { const k = (y * m.width + Math.min(m.width - 1, Math.round(i / 15 * (m.width - 1)))) * 4; return new THREE.Vector3(px[k] / 255, px[k + 1] / 255, px[k + 2] / 255); });
+  }
   private async animate(m: Mat, v: Vmt) {
     const frames: THREE.Texture[] = [];
     if (v.fps && v.base) {
       const b = await window.api.read(ROOT + v.base + '.vtf'), n = b ? Math.min(64, new DataView(b.buffer, b.byteOffset).getUint16(24, true)) : 0;
       if (b && n > 1) for (let i = 0; i < n; i++) { const t = await this.loadTexture(v.base, 512, i, b).catch(() => null); if (t) frames.push(t.tex); }
     }
-    if (this.mats.get(m.name) === m && (v.scroll || v.second?.scroll || frames.length > 1)) this.moving.set(m.name, { m, frames });
+    if (this.mats.get(m.name) === m && (v.scroll || v.second?.scroll || v.live || frames.length > 1)) this.moving.set(m.name, { m, frames, ...(v.live ? { run: runner(v.live) } : {}) });
   }
   /** Moves animated materials on. True if there are any. */
   tick(seconds: number): boolean {
-    for (const { m, frames } of this.moving.values()) {
+    for (const { m, frames, run } of this.moving.values()) {
+      if (run) {
+        const q = run(seconds), w = m.vmt!, c = q.$color2 ?? q.$color, on = w.glow || !!w.glowEnv;
+        for (const x of [m.normal, m.selected, m.model, m.modelSel, m.decal]) { const u = x.uniforms; if (q.$alpha) u.uColor.value.w = Math.max(0, Math.min(1, q.$alpha[0])); if (c && !w.energy) u.uColor.value.set(c[0], c[1] ?? c[0], c[2] ?? c[0], u.uColor.value.w); if (on && q.$selfillumtint) { const g = q.$selfillumtint; u.uGlowTint.value.set(g[0], g[1] ?? g[0], g[2] ?? g[0], u.uGlowTint.value.w); } if (on && q.$selfillummaskscale) u.uGlowTint.value.w = q.$selfillummaskscale[0]; const t = q.$basetexturetransform; if (t?.length === 6 && !w.scroll && !w.camera) u.uTm.value.set(t[0], t[1], t[2], t[3], t[4], t[5], 0, 0, 1); }
+      }
       const v = m.vmt!, f = frames.length > 1 ? frames[Math.floor(seconds * v.fps!) % frames.length] : null, s = v.scroll, s2 = v.second?.scroll, tm = v.transform ?? [1, 0, 0, 0, 1, 0];
       for (const x of [m.normal, m.selected, m.model, m.modelSel, m.decal]) { if (f) x.uniforms.map.value = f; if (s2 && x.uniforms.uGlow.value === 7) { x.uniforms.uGlowTint.value.x = (s2[0] * seconds) % 1; x.uniforms.uGlowTint.value.y = (s2[1] * seconds) % 1; } if (s) x.uniforms.uTm.value.set(tm[0], tm[1], tm[2] + (s[0] * seconds) % 1, tm[3], tm[4], tm[5] + (s[1] * seconds) % 1, 0, 0, 1); }
     }
-    WATER.uTime.value = seconds % 3600; return this.wet || this.moving.size > 0;
+    WATER.uTime.value = seconds % 3600; WIND.value.z = seconds % 3600; return this.wet || this.moving.size > 0 || (this.sways && (WIND.value.x !== 0 || WIND.value.y !== 0));
   }
   /** The model if it is loaded; otherwise starts loading and returns undefined. */
   model(path: string): ModelRes | null | undefined {
@@ -445,7 +480,7 @@ export class Library {
       if (clip) { const n = 8, poses = Array.from({ length: n + 1 }, (_, i) => clip.at((clip.frames - 1) * i / n)).filter((q) => q !== null); mdl.meshes.forEach((g, i) => { if (!g.skin) return; const b = new THREE.Box3(), pos = new Float32Array(g.pos.length), nor = new Float32Array(g.pos.length), a = new THREE.BufferAttribute(pos, 3); for (const q of poses) { bend(g.skin, q, pos, nor); b.union(new THREE.Box3().setFromBufferAttribute(a)); } geos[i].geo.boundingBox = b; geos[i].geo.boundingSphere = b.getBoundingSphere(new THREE.Sphere()); }); }
       const find = (t: string) => { for (const d of [...mdl.dirs, '']) { const n = texPath(d + '/' + t); if (this.matSet.has(n)) return n; } return texPath((mdl.dirs[0] ?? '') + '/' + t); };
       const names = mdl.textures.map(find);
-      const still = found?.at(0) ?? poseOf(m); return { path: k, mdl, grows: fixedSize(m) ? null : stretches(m) ? 'any' : 'even', geos, clip, shown: rest, spots: spotsOf(m), pose: pose ?? still, still, drawn: true, matNames: (skin) => { const s = mdl.skins[skin] ?? mdl.skins[0]; return names.map((n, i) => names[s?.[i] ?? i] ?? n); } };
+      const still = found?.at(0) ?? poseOf(m); return { path: k, mdl, made: madeFor(m), grows: fixedSize(m) ? null : stretches(m) ? 'any' : 'even', geos, clip, shown: rest, spots: spotsOf(m), pose: pose ?? still, still, drawn: true, matNames: (skin) => { const s = mdl.skins[skin] ?? mdl.skins[0]; return names.map((n, i) => names[s?.[i] ?? i] ?? n); } };
     })().catch((e) => { console.warn('Model failed', path, e); return null; });
     this.modelRes.set(k, p); this.track(p);
     void p.then((r) => { if (this.modelRes.get(k) === p) { this.modelRes.set(k, r); this.onReady('model', k); } });
@@ -512,10 +547,10 @@ export class Library {
     let r = l.get(k); if (!r) l.set(k, r = fill(d, valuesOf(e, d))); return r;
   }
 
-  private thumbGL: { r: THREE.WebGLRenderer; s: THREE.Scene; c: THREE.OrthographicCamera; m: THREE.MeshBasicMaterial } | null = null;
-  /** A small picture of a material as a data URL. */
-  thumb(name: string, size = 128): Promise<string | null> {
-    const k = texPath(name), id = k + '|' + size;
+  private thumbGL: { r: THREE.WebGLRenderer; s: THREE.Scene; c: THREE.OrthographicCamera; m: THREE.MeshBasicMaterial; f: THREE.ShaderMaterial; o: THREE.Mesh } | null = null;
+  /** A small picture of a material as a data URL. `alpha` shows how solid each part of its texture is instead, from black to white. */
+  thumb(name: string, size = 128, alpha = false): Promise<string | null> {
+    const k = texPath(name), id = k + '|' + size + (alpha ? 'a' : '');
     let p = this.thumbs.get(id);
     if (!p) this.thumbs.set(id, p = (async () => {
       const src = await this.vmtText(k), v = src ? await readVMT(src, (q) => this.vmtText(q)).catch(() => null) : null;
@@ -527,11 +562,12 @@ export class Library {
         const s = new THREE.Scene(), m = new THREE.MeshBasicMaterial({ transparent: true });
         const g = new THREE.PlaneGeometry(2, 2), uv = g.attributes.uv as THREE.BufferAttribute;
         for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - uv.getY(i));
-        s.add(new THREE.Mesh(g, m));
-        this.thumbGL = { r, s, c: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), m };
+        const f = new THREE.ShaderMaterial({ uniforms: { map: { value: null } }, vertexShader: 'varying vec2 q; void main() { q = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }', fragmentShader: 'varying vec2 q; uniform sampler2D map; void main() { gl_FragColor = vec4(vec3(texture2D(map, q).a), 1.0); }' });
+        const o: THREE.Mesh = new THREE.Mesh(g, m); s.add(o);
+        this.thumbGL = { r, s, f, o, c: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), m };
       }
       const g = this.thumbGL, k2 = t.w / t.h;
-      g.m.map = t.tex; g.m.needsUpdate = true;
+      g.m.map = t.tex; g.m.needsUpdate = true; g.f.uniforms.map.value = t.tex; g.o.material = alpha ? g.f : g.m;
       g.m.transparent = !!(v!.translucent || v!.alphatest || v!.shader.includes('sprite'));
       g.r.setSize(k2 >= 1 ? size : Math.max(8, Math.round(size * k2)), k2 >= 1 ? Math.max(8, Math.round(size / k2)) : size, false);
       g.r.setClearColor(0, 0); g.r.clear(); g.r.render(g.s, g.c);

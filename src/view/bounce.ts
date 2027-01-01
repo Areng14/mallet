@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import type { Vec3 } from '../core/math';
+import { meanOf } from '../core/flicker';
+import { mul, type Vec3 } from '../core/math';
 import type { Answer, Ask, Grid, Poly } from './bounce.worker';
 import type { Library } from './library';
 import { SIDE, STEP } from './grid';
@@ -37,7 +38,7 @@ export class Bounce {
     const q: Extract<Ask, { id: number }> = { id: ++this.id, lights: new Float32Array(0), kinds: new Uint32Array(0), sky: sun?.sky ?? [0, 0, 0], bend, bounces: 8 };
     const list = lights.filter((l) => l.bounce), n = list.length + (sun ? 1 : 0);
     q.lights = new Float32Array(n * 19); q.kinds = new Uint32Array(n);
-    list.forEach((l, i) => { q.lights.set([...l.pos, ...l.color, 0, ...l.dir, l.cos0, l.cos1, l.exp, ...l.att, ...l.fade, l.cap], i * 19); q.kinds[i] = KIND(l); });
+    list.forEach((l, i) => { q.lights.set([...l.pos, ...(l.beat ? mul(l.color, meanOf(l.beat)) : l.color), 0, ...l.dir, l.cos0, l.cos1, l.exp, ...l.att, ...l.fade, l.cap], i * 19); q.kinds[i] = KIND(l); });
     if (sun) { q.lights.set([0, 0, 0, ...sun.color, 0, ...sun.dir, 0, 0, 0, 1, 0, 0, 0, 0, 0], list.length * 19); q.kinds[list.length] = 3; }
     if (this.shape !== scene.block) {
       const m = scene.matter(), polys: Poly[] = m.faces.map((f) => ({ pts: f.pts, normal: f.normal, color: f.color })), fresh: Extract<Ask, { models: unknown }>['models'] = [];
