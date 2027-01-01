@@ -18,7 +18,7 @@ import { Content } from './content';
 import { cleanName, type PropJob } from '../src/core/propper';
 import type { ModelJob } from '../src/core/tomdl';
 import { buildModel, makeModel, makeProp } from './propper';
-import { findGames } from './games';
+import { findGames, instanceDirs } from './games';
 import { radFiles } from './light';
 import { startMcp, turn } from './mcp';
 import { startFiles } from './mcp-files';
@@ -141,8 +141,7 @@ const handlers: Record<string, (...a: any[]) => unknown> = {
   readVersion: async (p: string, id: string) => { const b = await readVersion(versionDir(), p, id); try { return new TextDecoder('utf-8', { fatal: true }).decode(b); } catch { return b.toString('latin1'); } },
   readInstance: async (map: string | null, file: string): Promise<MapFile | null> => {
     const f = file.replace(/\\/g, '/').replace(/^\/+/, '') + (/\.vmf$/i.test(file) ? '' : '.vmf'), tries: string[] = [];
-    if (map) { let d = path.dirname(map); for (let i = 0; i < 6; i++) { tries.push(d); const up = path.dirname(d); if (up === d) break; d = up; } }
-    if (game) tries.push(game.mapDir, path.join(game.root, 'sdk_content', 'maps'), path.join(game.dir, 'maps'));
+    tries.push(...instanceDirs(game, map));
     for (const d of tries) { const p = path.join(d, f); if (isMap(p) && existsSync(p)) return readMap(p); }
     return null;
   },

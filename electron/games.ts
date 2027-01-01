@@ -129,3 +129,8 @@ function appRoot(id: string): string | null {
   }
   return null;
 }
+/** Where a map's instances may be, nearest first: beside it, in the folders above it, and where the game keeps maps. */
+export function instanceDirs(g: Game | null, map: string | null): string[] {
+  const l: string[] = []; if (map) for (let d = path.dirname(map), i = 0; i < 6; i++) { l.push(d); const up = path.dirname(d); if (up === d) break; d = up; }
+  if (g) l.push(g.mapDir, path.join(g.root, 'sdk_content', 'maps'), path.join(g.dir, 'maps')); return l;
+}

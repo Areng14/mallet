@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, promises as fs } from 'node:fs';
 import { constants, freemem, setPriority } from 'node:os';
 import path from 'node:path';
+import { instanceDirs } from './games';
 import { Worker } from 'node:worker_threads';
 import type { CompileEvent, CompileJob, Game } from '../src/api';
 import { PLAY, splitArgs } from '../src/core/args';
@@ -94,7 +95,7 @@ async function steps(g: Game, job: CompileJob, send: (e: CompileEvent) => void, 
     return (await fs.readFile(lin, 'latin1')).trim().split(/\r?\n/).map((l) => l.trim().split(/\s+/).map(Number)).filter((p) => p.length === 3 && p.every(Number.isFinite));
   };
   const end = async (ok: boolean, message: string) => send({ type: 'done', ok, message: stopped ? 'Stopped.' : message, leak: await readLeak() });
-  const addons = mine.addons || addonsOf(g), comp = /"classname"\s+"comp_/i.test(await fs.readFile(base + '.vmf', 'latin1')), idle = comp && (!addons || job.addons === false);
+  const addons = mine.addons || addonsOf(g), source = await fs.readFile(base + '.vmf', 'latin1'), comp = /"classname"\s+"comp_/i.test(source), idle = comp && (!addons || job.addons === false);
   if (idle) send({ type: 'line', text: `Warning: this map uses comp_ entities, which do nothing in game because HammerAddons is ${addons ? 'turned off' : 'not installed for this game'}.` });
   const maps = path.join(g.dir, 'maps'), to = path.join(maps, name + '.bsp');
   const finish = async () => {
@@ -126,9 +127,9 @@ async function steps(g: Game, job: CompileJob, send: (e: CompileEvent) => void, 
   const look = job.look ?? lookFor(job.light);
   let fine = job.mrad === false || job.onlyEnts || mine.vrad ? 0 : job.light === 'best' ? 4 : job.light === 'full' && look === 'mallet' ? 8 : 0;
   const ready = async (o: { seal: boolean; leaks: boolean; opt: boolean }) => {
-    if (!o.seal && !o.opt && !sorting && !fine) return plain;
+    if (!o.seal && !o.opt && !sorting && !fine && !/"classname"\s+"func_instance"/i.test(source)) return plain;
     send({ type: 'stage', name: 'Preparing the map' });
-    try { return await prepare({ map: sized.map, maps, ce, cubes: sorting, rides: sorting, fine, ...o }, lean, await files(), cancel.signal); }
+    try { return await prepare({ map: sized.map, maps, more: instanceDirs(g, base), ce, cubes: sorting, rides: sorting, fine, ...o }, lean, await files(), cancel.signal); }
     catch (e) { if (!stopped) send({ type: 'line', text: `Mallet could not prepare this map, so it is compiled as it is. ${(e as Error).message}` }); return plain; }
   };
   // Portal 2's tools cannot write anywhere outside the game's own folder.

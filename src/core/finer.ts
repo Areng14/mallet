@@ -33,11 +33,11 @@ export function finer(data: MapData, to: number): { data: MapData; sides: number
  */
 export function finerParts(data: MapData, held: Map<string, MapData | undefined>, to: number, name: (n: number) => string) { return changeParts(data, held, (d) => finer(d, to).data, name); }
 /** The same for any change to a map. `change` gives back what it got where there is nothing to do. */
-export function changeParts(data: MapData, held: Map<string, MapData | undefined>, change: (d: MapData) => MapData, name: (n: number) => string): { data: MapData; parts: { name: string; data: MapData }[] } {
+export function changeParts(data: MapData, held: Map<string, MapData | undefined>, change: (d: MapData) => MapData, name: (n: number) => string, /** These get a copy in any case. */ far = new Set<string>()): { data: MapData; parts: { name: string; data: MapData }[] } {
   const thin = new Map<string, MapData>(), uses = new Map<string, Set<string>>(), fileOf = (o: Obj) => (o.kind === 'entity' && /^func_instance$/i.test(keyOf(o, 'classname') ?? '') ? keyOf(o, 'file') : undefined);
   for (const [f, d] of held) if (d) { thin.set(f, change(d)); uses.set(f, new Set(d.objects.map(fileOf).filter((x): x is string => !!x))); }
   // An instance needs a copy when it changed itself or holds one that did.
-  const copy = new Set([...thin].filter(([f, d]) => d !== held.get(f)).map(([f]) => f));
+  const copy = new Set([...thin].filter(([f, d]) => far.has(f) || d !== held.get(f)).map(([f]) => f));
   for (let more = true; more;) { more = false; for (const [f, u] of uses) if (!copy.has(f) && [...u].some((x) => copy.has(x))) { copy.add(f); more = true; } }
   const names = new Map([...copy].map((f, i) => [f, name(i)])), point = (d: MapData): MapData => {
     let any = false; const objects = d.objects.map((o) => { const f = fileOf(o), n = f && names.get(f); if (!n || o.kind !== 'entity') return o; any = true; return withKey(o, 'file', n); });

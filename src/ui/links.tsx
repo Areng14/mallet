@@ -26,15 +26,22 @@ export function PickButton({ ed, onPick }: { ed: Editor; onPick(name: string): v
 }
 /** What an instance offers through its proxy, or null while its file loads or has none. */
 export function offers(ed: Editor, e: Entity) { if (classOf(e).toLowerCase() !== 'func_instance') return null; const m = ed.lib.instance(ed.path, keyOf(e, 'file') ?? ''); return m ? exposed(m) : null; }
+const shared = new WeakMap<object, Set<string>>();
+/** Puts what nearly every entity has, like FireUser1 and Kill, after what only this kind can do. */
+function ownFirst(ed: Editor, l: string[]): string[] {
+  const f = ed.lib.fgd; if (!f) return l; let s = shared.get(f);
+  if (!s) { const n = new Map<string, number>(); let all = 0; for (const c of f.classes.values()) { all++; for (const x of [...c.inputs, ...c.outputs]) n.set(x.name, (n.get(x.name) ?? 0) + 1); } shared.set(f, s = new Set([...n].filter(([, k]) => k > all / 2).map(([x]) => x))); }
+  const own = l.filter((x) => !s.has(x)); return own.length === l.length ? l : [...own, ...l.filter((x) => s.has(x))];
+}
 export function outputsOf(ed: Editor, es: Entity[]): string[] {
   const l = es.map((e) => [...(offers(ed, e)?.outputs ?? []), ...(ed.lib.cls(classOf(e))?.outputs ?? []).map((x) => x.name)]);
-  return (l[0] ?? []).filter((n) => l.every((x) => x.includes(n)));
+  return ownFirst(ed, (l[0] ?? []).filter((n) => l.every((x) => x.includes(n))));
 }
 export function inputsOf(ed: Editor, to: Entity[]): string[] {
   const s = new Set<string>(), first = to.flatMap((e) => offers(ed, e)?.inputs ?? []);
   for (const x of to) ed.lib.cls(classOf(x))?.inputs.forEach((i) => s.add(i.name));
   if (!s.size && !first.length) for (const x of ed.lib.fgd?.classes.values() ?? []) x.inputs.forEach((i) => s.add(i.name));
-  return [...new Set([...first, ...[...s].sort()])];
+  return [...new Set([...first, ...ownFirst(ed, [...s].sort())])];
 }
 /** Why a connection cannot work, in words, or nothing. */
 function fault(ed: Editor, o: Output, missing: (o: Output) => boolean, to: Entity[]): { target?: string; input?: string } {
