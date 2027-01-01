@@ -6,6 +6,7 @@ import { type Bsp, entities, faces, readBSP, readPak, staticProps, texinfos, tex
 import { type Mdl, type MdlMesh, readMDL } from '../src/core/mdl';
 import type { Vec3 } from '../src/core/math';
 import { type LightReport, type Look, richer } from '../src/light/light';
+import type { Style } from '../src/core/expert';
 import { CODE, GENTLE, hostNative, NativeError } from '../src/light/native';
 import { readVMT, texPath } from '../src/core/vmt';
 import { isBlock, readVTF, toRGBA, unblock } from '../src/core/vtf';
@@ -138,7 +139,7 @@ export async function saveBSP(file: string, b: Bsp | Uint8Array): Promise<void> 
   try { await fs.writeFile(tmp, b instanceof Uint8Array ? b : writeBSP(b)); await fs.rename(tmp, file); } catch (e) { await fs.rm(tmp, { force: true }); throw e; }
 }
 
-export interface LightRun { quality?: 'fast' | 'full' | 'best'; look?: Look; bounces?: number; ranges?: ('hdr' | 'ldr')[]; props?: boolean; asVrad?: boolean; /** Options typed for this step, one word each. */ args?: string[]; /** Where to write. The map itself by default. */ out?: string; /** The hidden page, `light.html`, with `light.js` and `light-preload.cjs` beside it. */ page?: string; /** mray, for ray tracing hardware, and `native.ts` built for Node. Those beside the page by default. False leaves it out. */ native?: { exe: string; entry: string; args?: string[] } | false }
+export interface LightRun { quality?: 'fast' | 'full' | 'best'; look?: Look; style?: Style; bounces?: number; ranges?: ('hdr' | 'ldr')[]; props?: boolean; asVrad?: boolean; /** Options typed for this step, one word each. */ args?: string[]; /** Where to write. The map itself by default. */ out?: string; /** The hidden page, `light.html`, with `light.js` and `light-preload.cjs` beside it. */ page?: string; /** mray, for ray tracing hardware, and `native.ts` built for Node. Those beside the page by default. False leaves it out. */ native?: { exe: string; entry: string; args?: string[] } | false }
 /** Light samples of a map that has no light yet. */
 export function samplesOf(b: Bsp): number { const T = texinfos(b); let n = 0; for (const f of faces(b)) if (!((T[f.texinfo]?.flags ?? UNLIT) & UNLIT)) n += (f.size[0] + 1) * (f.size[1] + 1); return n; }
 const /** Sky, hint, skip, nodraw and "no light". */ UNLIT = 0x786;
@@ -153,7 +154,7 @@ export async function runLight(map: string, g: Game, c: Content, o: LightRun = {
   const read = async (): Promise<Request> => {
     const file = await fs.readFile(map), bsp = readBSP(file), ents = entities(bsp), named = get(ents.find((e) => /^worldspawn$/i.test(get(e, 'classname') ?? '')) ?? [], '_lightsrad')?.trim();
     const [models, rad, pictures] = await Promise.all([propModels(bsp, c, casters(ents).map((p) => p.model)), radFiles(g, map, [...(named ? [named] : []), ...(typed.set.rad ?? [])], (n) => typed.notes.push(`The file ${n} with glowing textures was not found.`), c), picturesOf(bsp, c)]), rules = readRad(rad), forced = (n: string) => throughTexture(rules, n), see = richer(o) || typed.set.veils ? await masksOf(bsp, c, models) : [...models.keys()].some(forced) ? await masksOf(bsp, c, models, forced) : null;
-    return { file: new Uint8Array(file.buffer, file.byteOffset, file.byteLength), models: [...models].map(([n, m]) => [n, m && { meshes: m.meshes.flatMap(({ pos, index, tint, uv, material }, i) => { if (shadowless(rules, m.textures[m.skins[0]?.[material] ?? material] ?? '')) return []; const veil = see?.veils.get(m)?.[i]; return veil?.some(Boolean) ? { pos, index, tint, uv, veil } : { pos, index, tint }; }), bake: o.props === false ? null : m.bake }]), masks: see?.masks, pictures, rad, options: { extras: typed.set, quality: o.quality, look: o.look, bounces: o.bounces, ranges: o.ranges, props: o.props, asVrad: o.asVrad } };
+    return { file: new Uint8Array(file.buffer, file.byteOffset, file.byteLength), models: [...models].map(([n, m]) => [n, m && { meshes: m.meshes.flatMap(({ pos, index, tint, uv, material }, i) => { if (shadowless(rules, m.textures[m.skins[0]?.[material] ?? material] ?? '')) return []; const veil = see?.veils.get(m)?.[i]; return veil?.some(Boolean) ? { pos, index, tint, uv, veil } : { pos, index, tint }; }), bake: o.props === false ? null : m.bake }]), masks: see?.masks, pictures, rad, options: { extras: typed.set, quality: o.quality, look: o.look, style: o.style, bounces: o.bounces, ranges: o.ranges, props: o.props, asVrad: o.asVrad } };
   };
   const dir = path.dirname(page), native = o.native ?? { exe: path.join(dir, 'mray.exe'), entry: path.join(dir, 'native.cjs') }, asked = read(); asked.catch(() => {});
   if (native && existsSync(native.exe) && existsSync(native.entry)) try {

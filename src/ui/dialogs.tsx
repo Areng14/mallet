@@ -15,8 +15,8 @@ import { applyTransform } from '../view/tools';
 import { readVMF } from '../core/vmf';
 import { hollow } from '../core/solid';
 import { type Cmd, commands, doHollow, goTo, nameOf, TOOL_NAMES, toolKeys, type Ui } from './commands';
-import { pickLight } from '../core/expert';
-import { lightNow, lights, Presets, Steps, ultraOk } from './expert';
+import { ownStyle } from '../core/expert';
+import { lightNow, LightRow, lights, NOTES, Presets, Steps, ultraOk } from './expert';
 import { Axes, Button, Combo, Dialog, match, MenuButton, Num, Row, Segment, Select } from './kit';
 
 export function Games({ ed, onClose, first }: { ed: Editor; onClose(): void; first: boolean }) {
@@ -34,12 +34,16 @@ function AreaRow({ ed, only, set, onClose }: { ed: Editor; only: boolean; set(v:
   return <div className="line"><label className="check grow" title={many ? 'Compiles only what is inside the chosen areas, closed off all around, in a copy of the map. There is no wall where areas touch. Your map file and its full compile are not changed.' : 'Compiles only what is inside the area, closed off all around, in a copy of the map. Your map file and its full compile are not changed.'}><input type="checkbox" checked={only} disabled={!on.length} onChange={(e) => set(e.target.checked)} />{many ? 'Only these areas' : 'Only this area'}</label>
     {list.length > 1 && <MenuButton className="btn small" open={open} setOpen={setOpen} title="Tick the areas to compile together." items={[...list.map((a, i) => ({ name: a.name, on: on.includes(i), stay: true, run: () => t.toggle(i) })), null, { name: 'All areas', off: on.length === list.length, stay: true, run: () => t.pick(list.map((_, i) => i)) }]}>{!on.length ? 'No area' : many ? `${on.length} areas` : list[on[0]].name}<ChevronDown size={14} aria-hidden /></MenuButton>}<Button small onClick={() => { onClose(); ed.project.leave(); ed.setTool('area'); }}>{on.length ? 'Change area' : 'Choose area'}</Button></div>;
 }
+/** Playtests talk to the game in a way that only Portal 2 is known to understand. */
+const isP2 = (ed: Editor) => !!ed.game && /[\\/]portal2$/i.test(ed.game.dir);
 export function Compile({ ed, onClose }: { ed: Editor; onClose(): void }) {
   const { list } = ed.tools.area.areas, [area, ...more] = ed.tools.area.picked.map((i) => list[i].box), only = !!area && !!ed.prefs.compile.part;
   const c = ed.prefs.compile, run = ed.compiling, [scratch, setScratch] = useState(false), end = useRef<HTMLDivElement>(null); useSyncExternalStore(run.subscribe, run.now);
   const set = (p: Partial<typeof c>) => ed.set('compile', { ...c, ...p });
   // What the last compile said stays readable, but only for the map it was about.
   const { running } = run, mine = running || run.mine, log = mine ? run.log : [], done = mine ? run.done : null, { stage } = run;
+  // Once the map plays, what comes back from it shows in the editor.
+  const plays = !!ed.playtest.map, was = useRef(plays); useEffect(() => { if (plays && !was.current) onClose(); was.current = plays; }, [plays]);
   useEffect(() => { run.watched = true; return () => { run.watched = false; }; }, []);
   useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [log]);
   // Simple runs with the usual settings, so nothing that is out of sight changes the result.
@@ -47,7 +51,7 @@ export function Compile({ ed, onClose }: { ed: Editor; onClose(): void }) {
   const go = async () => {
     if (run.running || (ed.doc.dirty || !ed.path) && !await ed.save()) return;
     const eye = { at: [ed.eyes.eye[0], ed.eyes.eye[1], ed.eyes.eye[2] - 64], yaw: ed.eyes.yaw };
-    const job: CompileJob = { map: ed.path!, vis: c.vis as 'fast', light: (c.light === 'best' && !ultraOk(c) ? 'full' : c.light) as 'fast', look: c.light === 'full' || c.light === 'best' ? c.look ?? 'mallet' : undefined, hdr: c.hdr, run: c.run, here: c.here && c.run ? eye : undefined, ...(only ? { part: { ...area, ...(more.length ? { more } : {}), eye } } : {}), onlyEnts: ents, pack: c.pack,
+    const job: CompileJob = { map: ed.path!, vis: c.vis as 'fast', light: (c.light === 'best' && !ultraOk(c) ? 'full' : c.light) as 'fast', look: c.light === 'full' || c.light === 'best' ? c.look ?? 'mallet' : undefined, style: ownStyle(c.style), hdr: c.hdr, run: c.run, here: c.here && c.run ? eye : undefined, notes: !!c.notes && c.run && isP2(ed), ...(only ? { part: { ...area, ...(more.length ? { more } : {}), eye } } : {}), onlyEnts: ents, pack: c.pack,
       ...(pro ? { addons: c.addons, mvis: c.mvis !== false && !c.tools?.vvis, mbsp: c.mbsp !== false && !c.tools?.vbsp, mseal: c.mseal, mopt: c.mopt, mrad: c.mrad !== false && !c.tools?.vrad, scratch, own: c.own, tools: c.tools, more: { ...c.more, ...(c.mbsp !== false && !c.tools?.vbsp && !ents ? { vbsp: undefined } : {}), ...(c.mvis !== false && !c.tools?.vvis ? { vvis: undefined } : {}) } } : {}) };
     setScratch(false); await run.start(job, ed.path! + (only ? '|part' : ''));
   };
@@ -60,15 +64,16 @@ export function Compile({ ed, onClose }: { ed: Editor; onClose(): void }) {
     <div className="line modes"><Segment label="How much to show" value={pro ? 'pro' : 'simple'} options={[['simple', 'Simple'], ['pro', 'Advanced']]} onChange={(v) => { if (!running) set({ advanced: v === 'pro' }); }} /><span className="grow" />{pro && <Presets ed={ed} c={c} off={running} />}</div>
     {!pro && <fieldset disabled={running} className="rows opts">
       <Row label="Visibility" tip="Works out which areas can be seen from each other, so the game draws less. Fast is fine for testing." htmlFor="c-v"><Select id="c-v" value={c.vis} disabled={c.onlyEnts && !only} options={[['off', 'Skip'], ['fast', 'Fast'], ['full', 'Full']]} onChange={(v) => set({ vis: v })} /></Row>
-      <Row label="Lighting" tip="Full gives the finished look, and Ultra takes longer for finer shadows. Valve looks like Valve's own lighting. Mallet softens shadows, in a bigger map file. Fast and Mallet let the right amount of light through grates and glass. Skip leaves the map evenly lit." htmlFor="c-l"><Select id="c-l" value={lightNow(c)} disabled={c.onlyEnts && !only} options={[['off', 'Skip'], ...lights(c)]} onChange={(v) => set(pickLight(v))} /></Row>
+      <div className="rows"><LightRow c={c} set={set} id="c-l" label="Lighting" tip="Full gives the finished look, and Ultra takes longer for finer shadows. Valve looks like Valve's own lighting. Mallet softens shadows, in a bigger map file. Fast and Mallet let the right amount of light through grates and glass. Skip leaves the map evenly lit." options={[['off', 'Skip'], ...lights(c)]} value={lightNow(c)} off={c.onlyEnts && !only} /></div>
       <label className="check"><input type="checkbox" checked={c.run} onChange={(e) => set({ run: e.target.checked })} />Play the map when done</label>
       <label className="check" title="You start where the 3D view's camera is now, in a copy of the map. Your map file is not changed."><input type="checkbox" checked={!!c.here} disabled={!c.run} onChange={(e) => set({ here: e.target.checked })} />Start at the camera</label>
+      {isP2(ed) && <label className="check" title={NOTES}><input type="checkbox" checked={!!c.notes} disabled={!c.run} onChange={(e) => set({ notes: e.target.checked })} />Take notes while playing</label>}
       <label className="check" title="Keeps the last compiled brushes and lighting, and only updates entities. Much quicker when you changed logic alone."><input type="checkbox" checked={c.onlyEnts && !only} disabled={only} onChange={(e) => set({ onlyEnts: e.target.checked })} />Only update entities</label>
       <AreaRow ed={ed} only={only} set={(v) => set({ part: v })} onClose={onClose} />
       <label className="check" title="Lights the map for both HDR and standard displays."><input type="checkbox" checked={c.hdr} disabled={c.onlyEnts && !only} onChange={(e) => set({ hdr: e.target.checked })} />HDR lighting</label>
       <label className="check" title="Puts the custom materials, models, sounds and scripts the map uses into the map, so it works for other players. On by default with Full and Ultra lighting."><input type="checkbox" checked={c.pack ?? (c.light === 'full' || c.light === 'best')} onChange={(e) => set({ pack: e.target.checked })} />Pack custom files</label>
     </fieldset>}
-    {pro && <Steps c={c} set={set} ents={ents} off={running} />}
+    {pro && <Steps c={c} set={set} ents={ents} off={running} p2={isP2(ed)} />}
     {pro && <fieldset disabled={running} className="rows opts">
       <label className="check" title="Keeps the last compiled brushes and lighting, and only updates entities. Much quicker when you changed logic alone."><input type="checkbox" checked={c.onlyEnts && !only} disabled={only} onChange={(e) => set({ onlyEnts: e.target.checked })} />Only update entities</label>
       <AreaRow ed={ed} only={only} set={(v) => set({ part: v })} onClose={onClose} />

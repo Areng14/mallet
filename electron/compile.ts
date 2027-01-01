@@ -7,7 +7,7 @@ import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import type { CompileEvent, CompileJob, Game } from '../src/api';
 import { PLAY, splitArgs } from '../src/core/args';
-import { fillIn, lookFor, type Slot, type Tool } from '../src/core/expert';
+import { fillIn, lookFor, ownStyle, styleOf, type Slot, type Tool } from '../src/core/expert';
 import { readBSP } from '../src/core/bsp';
 import { Cache } from './cache';
 import { Content } from './content';
@@ -64,7 +64,7 @@ export async function compile(g: Game, job: CompileJob, send: (e: CompileEvent) 
   finally { busy = false; await (content as Promise<Content> | null)?.then((c) => c.close(), () => {}); }
 }
 /** Fills a lit map's cubemaps in a thread of its own. The map is only replaced once all of them are drawn. */
-function drawCubemaps(map: string, game: Game, least: number, gloss: boolean, signal: AbortSignal): Promise<number> {
+function drawCubemaps(map: string, game: Game, least: number, gloss: number | undefined, signal: AbortSignal): Promise<number> {
   return new Promise((done, fail) => {
     const w = new Worker(path.join(__dirname, 'cubes.cjs'), { workerData: { map, game, least, gloss } }), end = (e?: Error, n = 0) => { signal.removeEventListener('abort', stop); void w.terminate(); if (e) fail(e); else done(n); }, stop = () => end(new Error('Stopped'));
     signal.addEventListener('abort', stop, { once: true });
@@ -208,7 +208,7 @@ async function steps(g: Game, job: CompileJob, send: (e: CompileEvent) => void, 
       const work = async () => {
         if (job.mrad !== false && !mine.vrad) try {
           let at = '';
-          const r = await runLight(base + '.bsp', g, await files(), { quality: job.light as 'fast' | 'full' | 'best', look, ranges: job.hdr ? ['ldr', 'hdr'] : ['ldr'], args: argsFor(job.light, more('vrad')) }, (_step, part) => { const n = `Lighting, ${Math.floor(part * 100)}%`; if (n !== at) send({ type: 'stage', name: at = n }); }, cancel.signal);
+          const r = await runLight(base + '.bsp', g, await files(), { quality: job.light as 'fast' | 'full' | 'best', look, style: styleOf(job.style), ranges: job.hdr ? ['ldr', 'hdr'] : ['ldr'], args: argsFor(job.light, more('vrad')) }, (_step, part) => { const n = `Lighting, ${Math.floor(part * 100)}%`; if (n !== at) send({ type: 'stage', name: at = n }); }, cancel.signal);
           lit = true;
           if (r.glows || r.shafts) send({ type: 'line', text: `mrad: put a glow on lamps in ${r.glows ?? 0} places and ${r.shafts ?? 0} light shafts under spotlights` });
           if (r.graded) send({ type: 'line', text: "mrad: put the colours of Mallet's look over the picture" });
@@ -220,12 +220,12 @@ async function steps(g: Game, job: CompileJob, send: (e: CompileEvent) => void, 
         if (!stopped && !lit && await use('vrad', [job.hdr ? '-both' : '-ldr', ...(job.light === 'fast' ? ['-fast'] : ['-final', '-StaticPropLighting', '-StaticPropPolys']), ...(mine.vrad || job.mrad === false ? more('vrad') : readArgs(more('vrad')).valve), ...game, base]) !== 0) failed = true;
         if (!failed && !stopped && job.hdr) {
           send({ type: 'stage', name: 'Drawing reflections' });
-          try { const n = await drawCubemaps(base + '.bsp', g, job.light === 'best' || lit && look === 'mallet' ? 64 : 0, lit && look === 'mallet', cancel.signal); if (n) send({ type: 'line', text: `mrad: drew the reflections of ${n === 1 ? '1 cubemap' : `${n} cubemaps`}` }); }
+          try { const n = await drawCubemaps(base + '.bsp', g, job.light === 'best' || lit && look === 'mallet' ? 64 : 0, lit && look === 'mallet' ? styleOf(job.style).shine / 100 : undefined, cancel.signal); if (n) send({ type: 'line', text: `mrad: drew the reflections of ${n === 1 ? '1 cubemap' : `${n} cubemaps`}` }); }
           catch (e) { if (!stopped) send({ type: 'line', text: `Warning: the cubemaps could not be drawn, so shiny surfaces have nothing to reflect. ${(e as Error).message}` }); }
         }
         return !failed && !stopped && lit === (job.mrad !== false);
       };
-      if (cache && !mine.vrad ? await cache.step('light', `${job.light} ${look} ${job.hdr} ${job.mrad !== false}${tag('vrad')}`, work) : (await work(), false)) reused.push('lighting');
+      if (cache && !mine.vrad ? await cache.step('light', `${job.light} ${look}${look === 'mallet' ? Object.values(ownStyle(job.style) ?? {}).map((v) => ` ${v}`).join('') : ''} ${job.hdr} ${job.mrad !== false}${tag('vrad')}`, work) : (await work(), false)) reused.push('lighting');
       if (failed || stopped) return end(false, 'The lighting step failed.');
     }
   } else if ((wrongStep = await after('vis')) !== null) return end(false, wrongStep);

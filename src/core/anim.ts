@@ -128,3 +128,15 @@ export function bend(s: Skin, pose: M34[], pos: Float32Array, nor: Float32Array)
     pos[i] = a; pos[i + 1] = b; pos[i + 2] = c; nor[i] = d; nor[i + 1] = e; nor[i + 2] = f;
   }
 }
+/** The animations a file holds itself, one frame at a time, as its source files had them. */
+export interface Take { name: string; frames: number; fps: number; /** Only adds to another animation, so it cannot be shown alone. */ adds: boolean; /** Each bone against its parent. Null when that part of the file is missing. */ frame(k: number): { pos: number[][]; rot: number[][] } | null }
+export function takesOf(f: AnimFile): Take[] {
+  const v = view(f.mdl), I = (o: number) => v.getInt32(o, true);
+  return Array.from({ length: I(180) }, (_, i) => { const a = I(184) + i * 100, fps = v.getFloat32(a + 8, true); return { name: text(f.mdl, a + I(a + 4)).replace(/^@/, ''), frames: Math.max(1, I(a + 16)), fps: fps > 0 && fps < 1000 ? fps : 30, adds: (I(a + 12) & 4) !== 0, frame: (k: number) => readFrame(f, a, k) }; });
+}
+/** How a file's animations are played. `take` is its place in `takesOf`, and `mixes` how many are blended together. */
+export interface Sequence { name: string; activity: string; weight: number; loop: boolean; adds: boolean; take: number; mixes: number }
+export function sequencesOf(b: Uint8Array): Sequence[] {
+  const v = view(b), I = (o: number) => v.getInt32(o, true);
+  return Array.from({ length: I(188) }, (_, i) => { const o = I(192) + i * 212; return { name: text(b, o + I(o + 4)), activity: text(b, o + I(o + 8)), loop: !!(I(o + 12) & 1), adds: !!(I(o + 12) & 4), weight: I(o + 20), take: v.getInt16(o + I(o + 60), true), mixes: Math.max(1, I(o + 68)) * Math.max(1, I(o + 72)) }; });
+}

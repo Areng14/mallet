@@ -1,4 +1,4 @@
-// mupdate swaps in a new Mallet once the old one has closed: mupdate <Mallet's folder> <process to wait for> [start [file to open]]
+// mupdate swaps in a new Mallet once the old one has closed: mupdate <Mallet's folder> <process to wait for> [start [files to open]]
 //
 // The new files wait in <folder>/.update/new. The old ones go to <folder>/.update/old, and come back if anything fails.
 package main
@@ -118,7 +118,7 @@ func swap(home string) (err error) {
 
 func main() {
 	if len(os.Args) < 3 {
-		fmt.Fprintln(os.Stderr, "mupdate <folder> <process> [start [file]]")
+		fmt.Fprintln(os.Stderr, "mupdate <folder> <process> [start [files]]")
 		os.Exit(2)
 	}
 	home, _ := filepath.Abs(os.Args[1])
@@ -127,6 +127,12 @@ func main() {
 	if err == nil {
 		clear(home)
 		err = swap(home)
+	}
+	if err == nil {
+		// Windows' list of apps shows the version, when Mallet came from its setup app.
+		c := exec.Command(filepath.Join(home, "resources", "app", "dist", "msetup.exe"), "refresh")
+		c.Dir = os.TempDir()
+		c.Run()
 	}
 	if err != nil {
 		os.WriteFile(filepath.Join(home, ".update", "failed.txt"), []byte(err.Error()), 0o644)

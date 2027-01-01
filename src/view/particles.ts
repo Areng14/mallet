@@ -561,10 +561,14 @@ export class Particles {
     this.eye.onBeforeRender = (_gl, _s, cam) => { if (this.seen < 0 || this.views.length > 8) { this.views = []; this.seen = 0; } this.views.push(new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse))); };
   }
   /** Another game was opened. */
-  forget() { this.era++; this.fx = null; this.loading = null; this.stamp = []; this.last = -1; for (const r of this.roots.values()) r.stop(); this.demo?.stop(); this.demo = null; this.roots.clear(); this.plans.clear(); this.inside = new WeakMap(); for (const s of this.sheaves.values()) { this.root.remove(s.mesh); s.free(); } this.sheaves.clear(); LISTS.delete(this.lib.game ?? this.lib); }
+  forget() { this.era++; this.fx = this.base = null; this.loading = null; this.stamp = []; this.last = -1; for (const r of this.roots.values()) r.stop(); this.demo?.stop(); this.demo = null; this.roots.clear(); this.plans.clear(); this.inside = new WeakMap(); for (const s of this.sheaves.values()) { this.root.remove(s.mesh); s.free(); } this.sheaves.clear(); LISTS.delete(this.lib.game ?? this.lib); }
+  private ours: PSystem[] = []; private base: Effects | null = null;
+  /** Plays effects that are being edited in place of the game's own. */
+  use(l: PSystem[]) { this.ours = l; if (this.base) this.join(); }
+  private join() { const b = this.base!; this.fx = this.ours.length ? { ...b, systems: new Map([...b.systems, ...this.ours.map((s): [string, PSystem] => [s.name.toLowerCase(), s])]) } : b; this.plans.clear(); this.stamp = []; }
   private load() {
     const era = this.era;
-    return this.loading ??= effectsOf(this.lib).then((e) => { if (era !== this.era) return; this.fx = e; for (const b of e.bad) console.warn('Particle file skipped', b.file, b.why); this.stamp = []; this.onReady(); }).catch((e) => { console.warn('Particles were not read', e); });
+    return this.loading ??= effectsOf(this.lib).then((e) => { if (era !== this.era) return; this.base = e; this.join(); for (const b of e.bad) console.warn('Particle file skipped', b.file, b.why); this.stamp = []; this.onReady(); }).catch((e) => { console.warn('Particles were not read', e); });
   }
   /** Names of every effect the game can play by name. Empty until they are read; `onReady` tells when. */
   list(): string[] { void this.load(); const f = this.fx; return f ? [...f.systems.values()].filter((s) => s.at.get('preventnamebasedlookup') !== true && /^[\x20-\x7e]+$/.test(s.name)).map((s) => s.name).sort((a, b) => a.localeCompare(b)) : []; }

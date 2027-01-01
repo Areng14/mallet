@@ -11,10 +11,11 @@ export function getTexture(rgba: Uint8Array, width: number, height: number): Pic
 }
 const LIN = Float32Array.from({ length: 256 }, (_, i) => (i / 255) ** 2.2), back = (v: number) => Math.round(Math.min(1, Math.max(0, v)) ** (1 / 2.2) * 255);
 /** Half the size, averaged in real light so small copies do not go dark. */
-function half(p: Uint8Array, w: number, h: number): Uint8Array {
+function half(p: Uint8Array, w: number, h: number, flat = false): Uint8Array {
   const W = Math.max(1, w >> 1), H = Math.max(1, h >> 1), o = new Uint8Array(W * H * 4), sx = w > 1 ? 1 : 0, sy = h > 1 ? 1 : 0;
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const X = sx ? x * 2 : 0, Y = sy ? y * 2 : 0, q = [(Y * w + X) * 4, (Y * w + X + sx) * 4, ((Y + sy) * w + X) * 4, ((Y + sy) * w + X + sx) * 4], a = q.map((i) => p[i + 3]), sum = a[0] + a[1] + a[2] + a[3], at = (y * W + x) * 4;
+    if (flat) { for (let c = 0; c < 4; c++) o[at + c] = Math.round(q.reduce((s, i) => s + p[i + c], 0) / 4); continue; }
     for (let c = 0; c < 3; c++) o[at + c] = back(q.reduce((s, i, k) => s + LIN[p[i + c]] * (sum ? a[k] : 1), 0) / (sum || 4));
     o[at + 3] = Math.round(sum / 4);
   }
@@ -66,15 +67,21 @@ function squeeze(p: Uint8Array, w: number, h: number, clear: boolean): Uint8Arra
   }
   return out;
 }
-/** A texture file with every smaller copy in it, in the version Portal 2 reads. */
-export function writeVTF({ width, height, rgba, clear }: Picture): Uint8Array {
+/** How a texture asks to be drawn. */
+export const FLAG = { point: 0x1, clampS: 0x4, clampT: 0x8, fine: 0x10, normal: 0x80, noMips: 0x100, noLod: 0x200, oneBit: 0x1000, alpha: 0x2000, cube: 0x4000 };
+/** The same texture with other flags. Nothing in the picture changes. */
+export function withFlags(file: Uint8Array, flags: number): Uint8Array { const o = file.slice(); new DataView(o.buffer).setUint32(20, flags >>> 0, true); return o; }
+function raw(p: Uint8Array, clear: boolean): Uint8Array { const n = p.length >> 2, k = clear ? 4 : 3, o = new Uint8Array(n * k); for (let i = 0; i < n; i++) { o[i * k] = p[i * 4 + 2]; o[i * k + 1] = p[i * 4 + 1]; o[i * k + 2] = p[i * 4]; if (clear) o[i * k + 3] = p[i * 4 + 3]; } return o; }
+/** A texture file with every smaller copy in it, in the version Portal 2 reads. `full` keeps every pixel as it is, which takes four to eight times the space. */
+export function writeVTF({ width, height, rgba, clear }: Picture, o: { full?: boolean; flags?: number } = {}): Uint8Array {
+  const keep = (o.flags ?? 0) & ~(FLAG.alpha | FLAG.oneBit | FLAG.cube), flags = keep | (clear ? FLAG.alpha : 0), relief = !!(keep & FLAG.normal), format = o.full ? (clear ? FMT.BGRA8888 : FMT.BGR888) : clear ? FMT.DXT5 : FMT.DXT1;
   const mips: { w: number; h: number; p: Uint8Array }[] = [{ w: width, h: height, p: rgba }];
-  for (let m = mips[0]; m.w > 1 || m.h > 1;) { m = { w: Math.max(1, m.w >> 1), h: Math.max(1, m.h >> 1), p: half(m.p, m.w, m.h) }; mips.push(m); }
-  const small = mips.find((m) => m.w <= 16 && m.h <= 16)!, thumb = squeeze(small.p, small.w, small.h, false), body = mips.map((m) => squeeze(m.p, m.w, m.h, clear)).reverse(), out = new Uint8Array(80 + thumb.length + body.reduce((n, b) => n + b.length, 0)), v = new DataView(out.buffer), one = mips[mips.length - 1].p;
+  for (let m = mips[0]; m.w > 1 || m.h > 1;) { m = { w: Math.max(1, m.w >> 1), h: Math.max(1, m.h >> 1), p: half(m.p, m.w, m.h, relief) }; mips.push(m); }
+  const small = mips.find((m) => m.w <= 16 && m.h <= 16)!, thumb = squeeze(small.p, small.w, small.h, false), body = (keep & FLAG.noMips ? mips.slice(0, 1) : mips).map((m) => (o.full ? raw(m.p, clear) : squeeze(m.p, m.w, m.h, clear))).reverse(), out = new Uint8Array(80 + thumb.length + body.reduce((n, b) => n + b.length, 0)), v = new DataView(out.buffer), one = mips[mips.length - 1].p;
   v.setUint32(0, 0x00465456, true); v.setUint32(4, 7, true); v.setUint32(8, 2, true); v.setUint32(12, 80, true);
-  v.setUint16(16, width, true); v.setUint16(18, height, true); v.setUint32(20, clear ? 0x2000 : 0, true); v.setUint16(24, 1, true); v.setUint16(26, 0, true);
+  v.setUint16(16, width, true); v.setUint16(18, height, true); v.setUint32(20, flags, true); v.setUint16(24, 1, true); v.setUint16(26, 0, true);
   for (let c = 0; c < 3; c++) v.setFloat32(32 + c * 4, LIN[one[c]], true);
-  v.setFloat32(48, 1, true); v.setInt32(52, clear ? FMT.DXT5 : FMT.DXT1, true); v.setUint8(56, mips.length); v.setInt32(57, FMT.DXT1, true); v.setUint8(61, small.w); v.setUint8(62, small.h); v.setUint16(63, 1, true);
+  v.setFloat32(48, 1, true); v.setInt32(52, format, true); v.setUint8(56, body.length); v.setInt32(57, FMT.DXT1, true); v.setUint8(61, small.w); v.setUint8(62, small.h); v.setUint16(63, 1, true);
   let at = 80; out.set(thumb, at); at += thumb.length; for (const b of body) { out.set(b, at); at += b.length; }
   return out;
 }

@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { splitArgs } from '../src/core/args';
-import { type CompilePrefs, fillIn, isPreset, lightOf, LIGHTS, lookFor, losesWork, moveStep, orderOf, type OwnStep, pickLight, presetOf, setupOf, usePreset } from '../src/core/expert';
+import { type CompilePrefs, fillIn, isPreset, lightOf, LIGHTS, lookFor, losesWork, moveStep, orderOf, ownStyle, type OwnStep, pickLight, presetOf, setupOf, STYLE, styleOf, usePreset } from '../src/core/expert';
 
 const base: CompilePrefs = { vis: 'fast', light: 'fast', hdr: true, run: true, onlyEnts: false }, own = (id: string, at: OwnStep['at']): OwnStep => ({ id, name: id, exe: `C:/${id}.exe`, args: '', at, on: true });
 const ids = (c: Pick<CompilePrefs, 'own' | 'gone'>) => orderOf(c).map((x) => (typeof x === 'string' ? x : x.id)).join(' ');
@@ -31,4 +31,10 @@ test('light comes in a Valve and a Mallet look, and Mallet is the default', () =
   expect(pickLight('off')).toEqual({ light: 'off' }); expect([lookFor('fast'), lookFor('full')]).toEqual(['valve', 'mallet']);
   const mine = { ...base, light: 'full' }, saved = [{ name: 'Old', set: setupOf(mine) }]; delete saved[0].set.look;
   expect(isPreset(mine, saved[0])).toBe(true); expect(isPreset({ ...mine, look: 'valve' }, saved[0])).toBe(false); expect(usePreset({ ...mine, look: 'valve' }, 'Ultra', []).look).toBe('valve');
+});
+
+test("Mallet's style stays within its limits, goes with a preset, and is left out while it is the usual one", () => {
+  expect(styleOf()).toEqual(STYLE); expect(styleOf({ shine: 900, glow: -5, color: NaN })).toEqual({ ...STYLE, shine: 200, glow: 0 }); expect(ownStyle(STYLE)).toBeUndefined(); expect(ownStyle({ glow: 50 })).toEqual({ ...STYLE, glow: 50 });
+  const c = { ...base, style: { shine: 40 } }, saved = [{ name: 'Soft', set: setupOf(c) }]; expect(isPreset(c, saved[0])).toBe(true); expect(isPreset(base, saved[0])).toBe(false); expect(usePreset(base, 'Soft', saved).style?.shine).toBe(40);
+  const old = setupOf(base); delete old.style; expect(isPreset(base, { name: 'Old', set: old })).toBe(true);
 });

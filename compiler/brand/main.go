@@ -1,4 +1,4 @@
-// brand gives a Windows program an icon, a description and a version: brand <program.exe> <icon.ico> <version> <description>
+// brand gives a Windows program an icon, a description and a version: brand <program.exe> <icon.ico> <version> <description> [app.manifest]
 package main
 
 import (
@@ -16,6 +16,7 @@ import (
 
 const (
 	rtIcon, rtGroup, rtVersion = 3, 14, 16
+	rtManifest                 = 24
 	english                    = 1033
 )
 
@@ -128,8 +129,8 @@ func version(v, about, file string) []byte {
 }
 
 func main() {
-	if len(os.Args) != 5 {
-		fail("usage", fmt.Errorf("brand <program.exe> <icon.ico> <version> <description>"))
+	if len(os.Args) != 5 && len(os.Args) != 6 {
+		fail("usage", fmt.Errorf("brand <program.exe> <icon.ico> <version> <description> [app.manifest]"))
 	}
 	ico, err := os.ReadFile(os.Args[2])
 	if err != nil {
@@ -185,6 +186,14 @@ func main() {
 	}
 	put(rtGroup, group.key(), english, dir)
 	put(rtVersion, 1, english, info)
+	if len(os.Args) == 6 {
+		m, err := os.ReadFile(os.Args[5])
+		if err != nil {
+			finish.Call(h, 1)
+			fail("could not read the manifest", err)
+		}
+		put(rtManifest, 1, english, m)
+	}
 	if ok, _, err := finish.Call(h, 0); ok == 0 {
 		fail("could not save the program", err)
 	}

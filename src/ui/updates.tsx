@@ -1,26 +1,20 @@
-import { Download } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { UpdateState } from '../api';
 import type { Editor } from '../view/editor';
 import type { Ui } from './commands';
 import { Button, Row } from './kit';
 
-const restart = (ed: Editor, ui: Ui) => ui.guard(() => void window.api.restartToUpdate(ed.path));
-/** Says once that a new version is ready. */
-export function sayUpdates(ed: Editor, ui: Ui) {
-  let said = ''; const hear = (s: UpdateState) => { if (s.step === 'ready' && s.next && said !== s.next) { said = s.next; ed.say(`Mallet ${s.next} is ready.`, false, { name: 'Restart', run: () => restart(ed, ui) }); } };
-  void window.api.updates().then(hear); return window.api.onUpdate(hear);
-}
+const restart = (ed: Editor, ui: Ui) => ui.guard(() => void window.api.restartToUpdate(ed.settings.tabs ?? []));
 /** What the updater is doing now. */
 function useUpdates() {
   const [s, setS] = useState<UpdateState | null>(null);
   useEffect(() => { void window.api.updates().then(setS); return window.api.onUpdate(setS); }, []);
   return s;
 }
-/** Stays in the top bar for as long as a new version waits. */
+/** Stays at the end of the bottom bar for as long as a new version waits. */
 export function UpdateButton({ ed, ui }: { ed: Editor; ui: Ui }) {
   const s = useUpdates(); if (s?.step !== 'ready' || !s.next) return null;
-  return <Button small icon={Download} title={`Closes Mallet, updates it from ${s.version} to ${s.next} and opens it again. It asks about unsaved maps first.`} onClick={() => restart(ed, ui)}>{`Update to ${s.next}`}</Button>;
+  return <button type="button" title={`Closes Mallet, updates it from ${s.version} to ${s.next} and opens it again. It asks about unsaved maps first.`} onClick={() => restart(ed, ui)}>{`Update to ${s.next}`}</button>;
 }
 /** Which version this is, and what is new. */
 export function Updates({ ed, ui }: { ed: Editor; ui: Ui }) {

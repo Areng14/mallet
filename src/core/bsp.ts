@@ -246,7 +246,7 @@ export function texNames(b: Bsp): string[] {
 /** Entities in order, worldspawn first. Keys keep their order and may repeat. */
 export const entities = (b: Bsp): KV[][] => parseKV(text(b.lumps[LUMP.ENTITIES].data).replace(/\0+$/, '')).map((k) => k.kids ?? []);
 
-export interface StaticProp { index: number; model: string; origin: Vec3; angles: Vec3; solid: number; flags: number; skin: number; lightingOrigin: Vec3; flagsEx: number; scale: Vec3; leafs: number[] }
+export interface StaticProp { index: number; model: string; origin: Vec3; angles: Vec3; solid: number; flags: number; skin: number; /** How far away it fades, and how much its size counts. */ fadeMin?: number; fadeMax?: number; fadeScale?: number; /** Red, green, blue and how solid it is. */ color?: number[]; lightingOrigin: Vec3; flagsEx: number; scale: Vec3; leafs: number[] }
 export const PROP = { useLightingOrigin: 2, noDraw: 4, ignoreNormals: 8, noShadow: 16, noVertexLighting: 64, noSelfShadow: 128 };
 const PROP_LAYOUT = 'origin:f32*3 angles:f32*3 model:u16 firstLeaf:u16 numLeafs:u16 solid:u8 flags:u8 skin:i32 fadeMin:f32 fadeMax:f32 lightingOrigin:f32*3 fadeScale:f32 cpuGpu:u8*4 color:u8*4 x360:i32';
 // BSP 20 went through several of its own. From 10 on the flags are a number of their own, and what was their byte holds anything.
@@ -264,7 +264,7 @@ export function staticProps(b: Bsp): StaticProp[] {
   const list = 8 + n * 128, count = v.getInt32(list - 4, true), at = list + count * wide;
   if (at + 4 > d.length || at + 4 + v.getInt32(at, true) * l.size !== d.length) throw new Error('The static prop lump has an unknown layout');
   return unpack<any>(d.subarray(at + 4), l, 'static prop').map((p, index) => ({
-    index, model: names[p.model], origin: p.origin, angles: p.angles, solid: p.solid, flags: p.flags, skin: p.skin, lightingOrigin: p.lightingOrigin, flagsEx: p.flagsEx ?? 0, scale: p.scale ?? [1, 1, 1],
+    index, model: names[p.model], origin: p.origin, angles: p.angles, solid: p.solid, flags: p.flags, skin: p.skin, fadeMin: p.fadeMin, fadeMax: p.fadeMax, fadeScale: p.fadeScale ?? 1, ...(p.color ? { color: p.color } : {}), lightingOrigin: p.lightingOrigin, flagsEx: p.flagsEx ?? 0, scale: p.scale ?? [1, 1, 1],
     leafs: Array.from({ length: p.numLeafs }, (_, k) => p.firstLeaf + k < count ? (wide === 4 ? v.getInt32(list + (p.firstLeaf + k) * 4, true) : v.getUint16(list + (p.firstLeaf + k) * 2, true)) : -1),
   }));
 }

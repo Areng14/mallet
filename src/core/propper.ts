@@ -2,6 +2,7 @@ import { dispFlat, dispNormals, dispPoints, dispTris } from './disp';
 import { type KV, parseKV, writeKV } from './kv';
 import { add, cross, dot, lerp, mul, norm, sub, type Vec3 } from './math';
 import type { Solid } from './model';
+import { ONE_BONE } from './smd';
 import { geoOf, uvAt } from './solid';
 
 // Writes the files that Valve's model tool makes a model from.
@@ -10,7 +11,7 @@ export type PropKind = 'prop_static' | 'prop_dynamic' | 'prop_physics';
 /** What the main process needs to make a model. */
 export interface PropJob { /** Its place in the models folder, without a file type. */ name: string; ref: string; phys: string | null; pieces: number; /** The material of each name used in `ref`. */ mats: Record<string, string>; /** The brushes, to turn it back later. */ source: string }
 interface Corner { p: Vec3; n: Vec3; uv: [number, number] }
-const HEAD = 'version 1\nnodes\n0 "static_prop" -1\nend\nskeleton\ntime 0\n0 0 0 0 0 0 0\nend\n', MOST = 12000;
+const HEAD = ONE_BONE, MOST = 12000;
 export const IDLE = HEAD;
 /** Models may only use letters, digits and lines in their names. */
 export const cleanName = (s: string) => s.toLowerCase().replace(/\\/g, '/').replace(/\.mdl$/, '').replace(/^models\//, '').split('/').map((x) => x.replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '')).filter(Boolean).join('/');

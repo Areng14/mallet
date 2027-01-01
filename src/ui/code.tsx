@@ -8,11 +8,11 @@ export interface CodeProps {
   /** Why it cannot be changed, if it cannot. */ locked?: string;
   /** Ctrl+click on the name of an entity. */ onEntity(name: string): void;
   /** Ctrl+click on something in another script. */ onOpen(path: string, offset: number): void;
-  /** Puts the cursor here, again each time `turn` changes. */ at?: number; turn?: number; /** It is the tab in front. */ front: boolean;
+  /** Puts the cursor here, again each time `turn` changes. */ at?: number; turn?: number; /** Gets a way to run one of the editor's own commands by name. */ act?: { current: (id: string) => void }; /** It is the tab in front. */ front: boolean;
 }
 let count = 0;
 /** A box for writing scripts. */
-export default function Code({ value, onChange, info, path, plain, locked, onEntity, onOpen, at, turn, front }: CodeProps) {
+export default function Code({ value, onChange, info, path, plain, locked, onEntity, onOpen, at, turn, act, front }: CodeProps) {
   const box = useRef<HTMLDivElement>(null), code = useRef<editor.IStandaloneCodeEditor | null>(null), last = useRef(value), timer = useRef(0), now = useRef({ onChange, onEntity, onOpen }); now.current = { onChange, onEntity, onOpen };
   const [probs, setProbs] = useState<ScriptProblem[]>([]), [caret, setCaret] = useState({ line: 1, column: 1, at: 0 });
   useEffect(() => {
@@ -23,6 +23,7 @@ export default function Code({ value, onChange, info, path, plain, locked, onEnt
       fontFamily: 'Consolas, "Cascadia Mono", monospace', fontSize: 13, lineHeight: 20, minimap: { enabled: false }, scrollBeyondLastLine: false, padding: { top: 4, bottom: 4 }, lineNumbersMinChars: 4, wordBasedSuggestions: 'off', quickSuggestions: plain ? false : { other: true, strings: true, comments: false }, quickSuggestionsDelay: 50, acceptSuggestionOnCommitCharacter: false,
       suggest: { insertMode: 'replace', showStatusBar: false }, bracketPairColorization: { enabled: false }, occurrencesHighlight: 'singleFile', overviewRulerBorder: false, hideCursorInOverviewRuler: true, renderLineHighlight: 'all', scrollbar: { verticalScrollbarSize: 12, horizontalScrollbarSize: 12 },
     });
+    if (act) act.current = (id) => { e.focus(); if (id === 'undo' || id === 'redo') e.trigger('tools', id, null); else void e.getAction(id)?.run(); };
     const inspect = () => { window.clearTimeout(timer.current); timer.current = window.setTimeout(() => setProbs(look(m, !!locked)), 350); };
     m.onDidChangeContent(() => { last.current = m.getValue(); now.current.onChange(last.current); inspect(); });
     e.onDidChangeCursorPosition((x) => setCaret({ line: x.position.lineNumber, column: x.position.column, at: m.getOffsetAt(x.position) }));

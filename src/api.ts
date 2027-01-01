@@ -4,6 +4,7 @@ import type { CompilePrefs, OwnStep } from './core/expert';
 
 /** The bridge between the window and the desktop side. */
 /** A script that is not part of a project. `path` starts with game: when it is inside the game's archives. */
+export interface PackageFile { path: string; size: number }
 export interface ScriptFile { path: string; text: string; /** It came with the game, so it is only shown. */ locked: boolean }
 export interface Game { id: string; name: string; root: string; bin: string; dir: string; fgd: string; exe: string | null; mapDir: string; /** The game this one is a mod of. It lives in Steam's sourcemods folder. */ modOf?: string }
 export interface OpenedGame { game: Game; /** HammerAddons is installed for it. */ addons?: boolean; /** The game's list of textures that give off light. */ rad: string[]; fgd: string; includes: Record<string, string>; materials: string[]; models: string[]; particles: string[]; sounds: string[]; /** The game's own scripts and scenes. */ scripts: string[]; scenes: string[]; soundScripts: string[] }
@@ -16,9 +17,11 @@ export interface PublishEvent { name: string; part: number }
 export interface GameShot { /** The place of the eyes. */ eye: [number, number, number]; pitch: number; yaw: number }
 export interface Version { id: string; time: number; size: number }
 export interface Recovery { id: string; path: string | null; time: number }
-export interface CompileJob { map: string; vis: 'off' | 'fast' | 'full'; light: 'off' | 'fast' | 'full' | 'best'; /** Light like Valve's, or Mallet's better one. Full and Ultra have the second by default, and Fast the first. */ look?: 'valve' | 'mallet'; hdr: boolean; onlyEnts: boolean; run: boolean; /** Start the player here, in a copy of the map. */ here?: { at: number[]; yaw: number }; /** Compile only what is in this box, in a copy of the map. `eye` is where to start when no player start is inside. */ part?: { min: number[]; max: number[]; /** More areas that go with it. */ more?: { min: number[]; max: number[] }[]; eye: { at: number[]; yaw: number } }; /** Run HammerAddons when the game has it. On unless false. */ addons?: boolean; /** Use Mallet's own visibility step. On unless false. */ mvis?: boolean; /** Build the geometry with Mallet's own tool when it can do the whole map. On unless false. */ mbsp?: boolean; /** Close small leaks, in the compiled map only. On unless false. */ mseal?: boolean; /** Move brushes that block no view into func_detail, in the compiled map only. On unless false. */ mopt?: boolean; /** Light the map on the graphics card. On unless false. */ mrad?: boolean; /** Put custom files into the map. On for full lighting unless false. */ pack?: boolean; /** A project's own files, as game paths. The custom ones are packed whether or not the map is seen to use them. */ carry?: string[]; /** Do every step, even when nothing it reads has changed. */ scratch?: boolean; /** Extra command line options, as typed. The ones for the game replace its usual ones. */ more?: CompilePrefs['more']; /** Programs to run instead of the usual ones. */ tools?: CompilePrefs['tools']; /** Programs of the user's own to run between the steps. */ own?: OwnStep[] }
+export interface CompileJob { map: string; vis: 'off' | 'fast' | 'full'; light: 'off' | 'fast' | 'full' | 'best'; /** Light like Valve's, or Mallet's better one. Full and Ultra have the second by default, and Fast the first. */ look?: 'valve' | 'mallet'; /** How strong each part of Mallet's look is, in percent. Left out when it is the usual one. */ style?: { shine: number; glow: number; contrast: number; color: number }; hdr: boolean; onlyEnts: boolean; run: boolean; /** Play it as a playtest, with a key that leaves notes. */ notes?: boolean; /** Start the player here, in a copy of the map. */ here?: { at: number[]; yaw: number }; /** Compile only what is in this box, in a copy of the map. `eye` is where to start when no player start is inside. */ part?: { min: number[]; max: number[]; /** More areas that go with it. */ more?: { min: number[]; max: number[] }[]; eye: { at: number[]; yaw: number } }; /** Run HammerAddons when the game has it. On unless false. */ addons?: boolean; /** Use Mallet's own visibility step. On unless false. */ mvis?: boolean; /** Build the geometry with Mallet's own tool when it can do the whole map. On unless false. */ mbsp?: boolean; /** Close small leaks, in the compiled map only. On unless false. */ mseal?: boolean; /** Move brushes that block no view into func_detail, in the compiled map only. On unless false. */ mopt?: boolean; /** Light the map on the graphics card. On unless false. */ mrad?: boolean; /** Put custom files into the map. On for full lighting unless false. */ pack?: boolean; /** A project's own files, as game paths. The custom ones are packed whether or not the map is seen to use them. */ carry?: string[]; /** Do every step, even when nothing it reads has changed. */ scratch?: boolean; /** Extra command line options, as typed. The ones for the game replace its usual ones. */ more?: CompilePrefs['more']; /** Programs to run instead of the usual ones. */ tools?: CompilePrefs['tools']; /** Programs of the user's own to run between the steps. */ own?: OwnStep[] }
+/** What happens while the user plays a map. `cut` starts a new line, because they did not walk there. */
+export type PlayEvent = { map: string } & ({ type: 'ready' } | { type: 'step'; at: number[]; cut: boolean } | { type: 'mark'; at: number[]; pitch: number; yaw: number; picture: string | null } | { type: 'done'; notes: number; error?: string });
 /** What an AI app may ask of a compile: no programs, typed options or paths. */
-export type AiJob = Omit<CompileJob, 'map' | 'tools' | 'own' | 'more' | 'carry'>;
+export type AiJob = Omit<CompileJob, 'map' | 'notes' | 'tools' | 'own' | 'more' | 'carry'>;
 /** `text` is the changed copy, null when nothing would change. */
 export interface AiAdvice { what: 'func_detail' | 'cubemaps'; text: string | null; message: string }
 export type CompileEvent = { type: 'line'; text: string } | { type: 'stage'; name: string } | { type: 'done'; ok: boolean; message: string; leak?: number[][] };
@@ -35,7 +38,7 @@ export interface UpdateState { version: string; step: 'none' | 'idle' | 'checkin
 export interface Api {
   updates(): Promise<UpdateState>;
   checkUpdates(): Promise<UpdateState>;
-  restartToUpdate(map: string | null): Promise<void>;
+  restartToUpdate(maps: string[]): Promise<void>;
   onUpdate(f: (s: UpdateState) => void): () => void;
   settings(): Promise<Settings>;
   saveSettings(s: Settings): Promise<void>;
@@ -51,6 +54,21 @@ export interface Api {
   pickOpen(mapsOnly?: boolean, dir?: string): Promise<string | null>;
   pickSave(suggest: string): Promise<string | null>;
   readMap(path: string): Promise<MapFile>;
+  /** A material or texture from the project or the game, by its path in there or its place on this computer. */
+  asset(path: string): Promise<Asset | null>;
+  /** Writes a material or texture where it is, or else into the project, or the game's folder without one. `fresh` refuses to write over anything. */
+  writeAsset(path: string, body: string | Uint8Array, fresh?: boolean): Promise<void>;
+  /** Makes a model out of a shape from another program, in the project or else in the game's folder. */ makeModel(job: import('./core/tomdl').ModelJob): Promise<void>;
+  /** Asks for a 3D file on this computer. */ pickShape(): Promise<string | null>; readShape(file: string): Promise<Uint8Array | null>;
+  /** Asks for a place and makes a new folder there. */ exportTo(name: string): Promise<string | null>; /** Writes one file into that folder. */ exportFile(file: string, body: string | Uint8Array): Promise<void>;
+  savePng(name: string, data: Uint8Array): Promise<string | null>;
+  /** What is in a .vpk file. Its files can be looked at until it is closed. */ openPackage(file: string): Promise<{ path: string; files: PackageFile[] }>; closePackage(file: string): Promise<void>;
+  /** Takes files out of a package, into the project or a folder the user picks. */ unpack(file: string, files: string[], intoProject: boolean): Promise<{ dir: string; made: number; left: number } | null>;
+  /** Packs the project's files into one .vpk. */ makePackage(): Promise<string | null>;
+  /** Makes the model that a .qc file describes, with the game's own tool. No files means that it failed, and `said` tells why. */ buildModel(file: string): Promise<{ files: string[]; said: string }>;
+  pickSound(): Promise<string | null>; readSound(file: string): Promise<Uint8Array | null>;
+  /** A compiled map as map text, what could not be brought back, and how many files were packed in it. */
+  openCompiled(path: string): Promise<{ text: string; lost: string[]; files: number }>;
   saveMap(path: string, text: string): Promise<void>;
   readInstance(map: string | null, file: string): Promise<MapFile | null>;
   autosave(id: string, path: string | null, text: string): Promise<void>;
@@ -59,6 +77,11 @@ export interface Api {
   readRecovery(id: string): Promise<string>;
   compile(job: CompileJob): Promise<void>;
   stopCompile(): Promise<void>;
+  /** Plays the last compile of a map. What happens comes through `onPlaytest`. */
+  playtest(map: string): Promise<void>;
+  onPlaytest(f: (e: PlayEvent) => void): () => void;
+  /** The path of the last playtest. */ walkOf(map: string): Promise<number[][][]>;
+  notePicture(id: string): Promise<Uint8Array | null>;
   /** What the Workshop would get for this map, or null when it was never compiled. */
   compiledMap(map: string): Promise<Compiled | null>;
   /** The user's own items, from Steam. */
@@ -164,3 +187,5 @@ export interface McpState { on: boolean; /** Names of the apps connected now. */
 export type AiApp = 'code' | 'desktop' | 'chatgpt' | 'cursor' | 'copilot' | 'gemini';
 /** Not on this computer, there but without Mallet, or set up. */
 export type AiState = 'missing' | 'found' | 'ready';
+/** `locked` files came with the game or inside a compiled map, so they can only be looked at. */
+export interface Asset { path: string; data: Uint8Array; /** Its place on this computer, when it is a file of its own. */ file: string | null; project: boolean; locked: boolean }

@@ -16,7 +16,8 @@ test('only scripts that did not come with the game can be changed', async () => 
   expect(await readScript('own', at)).toEqual({ path: own, text: 'café', locked: false }); expect(scriptBytes(own, 'é')).toEqual(Buffer.from([0xe9])); expect(scriptBytes(own, 'é€').toString('utf8')).toBe('é€');
   expect(() => scriptBytes(away, 'x')).toThrow(); expect((await readScript(away, at))!.locked).toBe(false); expect(scriptBytes(away, 'x').toString()).toBe('x');
   // Without Steam's list, everything in the game's folder is left alone.
-  const blind = { ...at, shipped: null }; expect((await readScript(own, blind))!.locked).toBe(true); expect((await readScript(away, blind))!.locked).toBe(false); await expect(readScript(put('x.exe', ''), at)).rejects.toThrow('Not a script');
+  const blind = { ...at, shipped: null }; expect((await readScript(own, blind))!.locked).toBe(true); expect((await readScript(away, blind))!.locked).toBe(false); await expect(readScript(put('x.exe', ''), at)).rejects.toThrow('Not a text file');
+  const wide = Buffer.concat([Buffer.from([255, 254]), Buffer.from('é"', 'utf16le')]), cap = put('captions.txt', wide); expect((await readScript(cap, at))!.text).toBe('é"'); expect(scriptBytes(cap, 'é"')).toEqual(wide);
 });
 test('opening maps with Mallet can be turned on and back', async () => {
   const keys = new Map<string, Map<string, string>>(), r: Reg = async (op, key, ...a) => {

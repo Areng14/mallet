@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, Compass, Crosshair, Eraser, FileCode2, SquareDashedMousePointer, Folder, LocateFixed, Play, Plus, Search, Square, Trash2 } from 'lucide-react';
+import { ArrowRight, Compass, Crosshair, Eraser, Eye, FileCode2, SquareDashedMousePointer, Folder, LocateFixed, Play, Plus, Search, Square, Trash2 } from 'lucide-react';
 import type { Prop } from '../core/fgd';
 import { isBrushClass } from '../core/fgd';
 import { add, boxSize, mul, type Vec3, COMPASS, compass, parseVec } from '../core/math';
@@ -33,6 +33,7 @@ import { parmsOf } from '../core/fill';
 import { editsOf, reshape, shapeOf, stretchOf } from '../core/reshape';
 import { SHAPES } from '../core/shapes';
 import { isNote, noteOf, withNote } from '../view/notes';
+import { shotOf, viewOf } from '../view/playtest';
 
 const same = <T,>(l: T[]): T | undefined => (l.every((x) => x === l[0]) ? l[0] : undefined);
 export const MIX = (v: string | undefined) => v === undefined;
@@ -71,11 +72,17 @@ function ShapeRows({ ed, solids }: { ed: Editor; solids: Solid[] }) {
     {can.includes('facing') && <Row label="Rises toward" htmlFor="sh-facing"><Select id="sh-facing" value={String(o.facing % 4)} options={[['0', '+X'], ['1', '+Y'], ['2', '-X'], ['3', '-Y']]} onChange={(v) => set({ facing: +v })} /></Row>}</div></section>;
 }
 /** A pinned note, which is only text. */
+/** The picture of a note from the game, and the way back to where it was taken. */
+function NoteShot({ ed, e }: { ed: Editor; e: Entity }) {
+  const id = shotOf(e), [url, setUrl] = useState('');
+  useEffect(() => { let on = true, u = ''; if (id) void window.api.notePicture(id).then((b) => { if (on && b) setUrl(u = URL.createObjectURL(new Blob([b as BlobPart], { type: 'image/jpeg' }))); }); return () => { on = false; if (u) URL.revokeObjectURL(u); setUrl(''); }; }, [id]);
+  if (!viewOf(e)) return null; return <div className="noteshot">{url && <div className="shotbox"><img src={url} alt="What the player saw" /></div>}<Button icon={Eye} title="Puts the camera where you stood in the game when you left this note." onClick={() => ed.playtest.look(e)}>Look from here</Button></div>;
+}
 function NoteText({ ed, e }: { ed: Editor; e: Entity }) {
   const [v, setV] = useState(noteOf(e)), box = useRef<HTMLTextAreaElement>(null), cur = useRef(v); cur.current = v;
   const save = () => { const o = ed.doc.objects.get(e.uid); if (o?.kind === 'entity') { const n = withNote(o, cur.current); if (noteOf(n) !== noteOf(o)) ed.doc.edit('Change note', (t) => t.set(n)); } };
   useEffect(() => { const b = box.current!; b.focus(); b.setSelectionRange(b.value.length, b.value.length); return save; }, []);
-  return <div className="scroll pad"><textarea ref={box} className="notetext" aria-label="Note" placeholder="Write a note" rows={6} value={v} onChange={(x) => setV(x.target.value)} onBlur={save} /></div>;
+  return <div className="scroll pad"><textarea ref={box} className="notetext" aria-label="Note" placeholder="Write a note" rows={6} value={v} onChange={(x) => setV(x.target.value)} onBlur={save} /><NoteShot ed={ed} e={e} /></div>;
 }
 function Size({ ed }: { ed: Editor }) { const s = boxSize(ed.bounds(ed.doc.selection)).map((v) => Math.round(v * 100) / 100); return <div className="facts"><span>Width<b>{s[0]}</b></span><span>Depth<b>{s[1]}</b></span><span>Height<b>{s[2]}</b></span></div>; }
 

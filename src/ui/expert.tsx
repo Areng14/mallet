@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { ArrowDown, ArrowUp, Ellipsis, Plus, Settings2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Ellipsis, Plus, Settings2, SlidersHorizontal } from 'lucide-react';
 import { PLAY } from '../core/args';
-import { BASIC, type CompilePrefs, lightOf, LIGHTS, losesWork, moveStep, orderOf, type OwnStep, pickLight, presetOf, setupOf, type Tool, usePreset } from '../core/expert';
+import { BASIC, type CompilePrefs, lightOf, LIGHTS, losesWork, moveStep, orderOf, ownStyle, type OwnStep, pickLight, presetOf, setupOf, type Style, STYLE, STYLE_MAX, styleOf, type Tool, usePreset } from '../core/expert';
 import type { Editor } from '../view/editor';
 import { Button, Field, IconButton, type Item, MenuButton, Row, Select } from './kit';
 
@@ -12,6 +12,20 @@ export const ultraOk = (c: CompilePrefs) => !(c.advanced ?? [c.addons, c.mvis, c
 export const lights = (c: CompilePrefs): [string, string][] => (ultraOk(c) ? LIGHTS : [['fast', 'Fast'], ['full', 'Full']]);
 export const lightNow = (c: CompilePrefs, light = c.light) => (ultraOk(c) ? lightOf(light, c.look) : light === 'best' ? 'full' : light);
 type Set = (p: Partial<CompilePrefs>) => void;
+const PARTS: [keyof Style, string, string][] = [
+  ['shine', 'Reflections', 'How strongly walls and glass reflect the room. At 0 they reflect nothing. Reflections need HDR lighting.'],
+  ['glow', 'Lamp glow', 'How bright the glow around lamps and the light shafts under spotlights are.'],
+  ['contrast', 'Contrast', 'How far dark and bright places are apart.'],
+  ['color', 'Color', 'How strong colors are, and how much shadows turn cool and lit places warm.']];
+/** The choice of light with a button for the strengths of Mallet's look, which open under it. `id` is for the label. */
+export function LightRow({ c, set, id, label, tip, options, value, off }: { c: CompilePrefs; set: Set; id: string; label: string; tip: string; options: [string, string][]; value: string; off: boolean }) {
+  const [open, setOpen] = useState(false), can = /mallet$/.test(value) && !off, s = styleOf(c.style), own = !!ownStyle(c.style);
+  return <><Row label={label} tip={tip} htmlFor={id}><span className="line grow pick"><Select id={id} value={value} disabled={off} options={options} onChange={(v) => set(pickLight(v))} />
+    <IconButton icon={SlidersHorizontal} label={can ? "Mallet's style" : "Mallet's style, for Full Mallet and Ultra Mallet"} disabled={!can} aria-expanded={open && can} aria-pressed={open && can} onClick={() => setOpen(!open)} /></span></Row>
+    {open && can && <div className="rows style" role="group" aria-label="Mallet's style">
+      {PARTS.map(([k, name, about]) => <Row key={k} label={name} tip={about} htmlFor={'c-s-' + k}><span className="line grow"><input id={'c-s-' + k} type="range" className="grow" min={0} max={STYLE_MAX} step={5} value={s[k]} aria-valuetext={`${s[k]}%`} onChange={(e) => set({ style: { ...s, [k]: Number(e.target.value) } })} /><output htmlFor={'c-s-' + k}>{s[k]}%</output></span></Row>)}
+      <div className="line"><span className="grow" /><Button disabled={!own} onClick={() => set({ style: STYLE })}>Reset style</Button></div></div>}</>;
+}
 /** Puts the window back to how it was. */
 interface Undo { text: string; was: CompilePrefs; step: string }
 
@@ -32,7 +46,8 @@ export function Presets({ ed, c, off }: { ed: Editor; c: CompilePrefs; off: bool
 }
 
 /** Every step of a compile with its own settings. */
-export function Steps({ c, set, ents, off }: { c: CompilePrefs; set: Set; /** Only entities are updated. */ ents: boolean; off: boolean }) {
+export const NOTES = 'Press F8 in the game to leave a note where you look, with a picture. The path you walk shows in the map.';
+export function Steps({ c, set, ents, off, p2 }: { p2: boolean; c: CompilePrefs; set: Set; /** Only entities are updated. */ ents: boolean; off: boolean }) {
   const [step, setStep] = useState('geo'), [adding, setAdding] = useState(false), [undo, setUndo] = useState<Undo | null>(null), [kept] = useState({ vis: 'fast', light: 'fast' });
   if (c.vis !== 'off') kept.vis = c.vis; if (c.light !== 'off') kept.light = c.light;
   const own = c.own ?? [], gone = c.gone ?? [], more = c.more ?? {}, tools = c.tools ?? {};
@@ -60,7 +75,7 @@ export function Steps({ c, set, ents, off }: { c: CompilePrefs; set: Set; /** On
     {tools[t] && program(tools[t]!, (x) => set({ tools: { ...tools, [t]: x } }), idle)}</>;
   const NAMES = '$file is the name of the map, $path its folder, $gamedir the folder of the game and $bspdir the folder the game loads maps from.';
   const typed = (t: Tool, dead = false, def = '') => <Row label={t === 'game' ? 'Start options' : 'Extra options'} tip={`${t === 'game' ? 'What the game is started with.' : 'Command line options added to this step.'} ${NAMES}`} htmlFor={'c-x-' + t}><Field key={t} id={'c-x-' + t} aria-label={`${k?.name} options`} disabled={idle || dead} value={more[t] ?? def} onCommit={(v) => set({ more: { ...more, [t]: v === def && t === 'game' ? undefined : v } })} /></Row>;
-  const quality = (key: 'vis' | 'light', tip: string, options: [string, string][]) => { const q = c[key] === 'off' ? kept[key] : c[key]; return <Row label="Quality" tip={tip} htmlFor="c-q"><Select id="c-q" value={key === 'light' ? lightNow(c, q) : q} disabled={idle} options={options} onChange={(v) => set(key === 'light' ? pickLight(v) : { vis: v })} /></Row>; };
+  const quality = (key: 'vis' | 'light', tip: string, options: [string, string][]) => { const q = c[key] === 'off' ? kept[key] : c[key]; return key === 'light' ? <LightRow c={c} set={set} id="c-q" label="Quality" tip={tip} options={options} value={lightNow(c, q)} off={idle} /> : <Row label="Quality" tip={tip} htmlFor="c-q"><Select id="c-q" value={q} disabled={idle} options={options} onChange={(v) => set({ vis: v })} /></Row>; };
   const check = (name: string, tip: string, on: boolean, flip: (on: boolean) => void, dead = false) => <label className="check" title={tip}><input type="checkbox" checked={on} disabled={dead} onChange={(e) => flip(e.target.checked)} />{name}</label>;
   const back = gone.filter((x) => known[x]);
 
@@ -79,7 +94,7 @@ export function Steps({ c, set, ents, off }: { c: CompilePrefs; set: Set; /** On
       {at === 'vis' && <>{quality('vis', 'Fast is fine for testing. Full takes longer, and the game draws less.', [['fast', 'Fast'], ['full', 'Full']])}{tool('vvis', [['mallet', "Mallet's", { mvis: true }], ['valve', "Valve's", { mvis: false }]], c.mvis === false ? 'valve' : 'mallet')}{typed('vvis', c.mvis !== false && !tools.vvis)}</>}
       {at === 'light' && <>{quality('light', "Full gives the finished look, and Ultra takes longer for finer shadows. Valve looks like Valve's own lighting. Mallet softens shadows, in a bigger map file. Fast and Mallet let the right amount of light through grates and glass. Only Mallet's tool has these choices.", lights(c))}{tool('vrad', [['mallet', "Mallet's", { mrad: true }], ['valve', "Valve's", { mrad: false }]], c.mrad === false ? 'valve' : 'mallet')}{typed('vrad')}
         {check('HDR lighting', 'Lights the map for both HDR and standard displays.', c.hdr, (on) => set({ hdr: on }), idle)}</>}
-      {at === 'game' && <>{tool('game', [['usual', "The map's game", {}]], 'usual')}{typed('game', false, PLAY)}{check('Start at the camera', "You start where the 3D view's camera is now, in a copy of the map. Your map file is not changed.", !!c.here, (on) => set({ here: on }), !c.run)}</>}
+      {at === 'game' && <>{tool('game', [['usual', "The map's game", {}]], 'usual')}{typed('game', false, PLAY)}{check('Start at the camera', "You start where the 3D view's camera is now, in a copy of the map. Your map file is not changed.", !!c.here, (on) => set({ here: on }), !c.run)}{p2 && check('Take notes while playing', NOTES, !!c.notes, (on) => set({ notes: on }), !c.run)}</>}
       {mine && <><Row label="Name" htmlFor="c-on"><Field key={mine.id} id="c-on" value={mine.name} onCommit={(v) => { if (v.trim()) change(mine.id, { name: v.trim() }); }} /></Row>
         {program(mine.exe, (exe) => change(mine.id, { exe }))}
         <Row label="Options" tip={`What the program is started with. ${NAMES}`} htmlFor="c-oa"><Field key={mine.id} id="c-oa" value={mine.args} onCommit={(args) => change(mine.id, { args })} /></Row>

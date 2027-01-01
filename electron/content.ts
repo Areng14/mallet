@@ -30,13 +30,15 @@ export class Content {
   /** Files of the open project. They come before the game's own. */
   private own = new Map<string, string>();
   overlay(files: [string, string][]) { this.own = new Map(files.map(([k, f]) => [k.toLowerCase(), f])); }
+  /** Files that were packed in a compiled map that is open. Everything else comes before them. */
+  packed = new Map<string, string>();
   /** Where a file is on this computer when the game's own archives do not have it. */
-  loose(p: string): string | null { const mine = this.own.get(p); if (mine) return mine; const w = this.files.get(p); return w && 'file' in w && !this.vpks.some((v) => v.files.has(p)) ? w.file : null; }
+  loose(p: string): string | null { const mine = this.own.get(p); if (mine) return mine; const w = this.files.get(p); return w ? ('file' in w && !this.vpks.some((v) => v.files.has(p)) ? w.file : null) : this.packed.get(p) ?? null; }
   /** Takes in files that were just written into the game's folder. */
   put(dir: string, files: string[]) { for (const f of files) this.files.set(f.toLowerCase(), { file: path.join(dir, f) }); }
-  has(p: string) { return this.own.has(p) || this.files.has(p); }
+  has(p: string) { return this.own.has(p) || this.files.has(p) || this.packed.has(p); }
   async read(p: string): Promise<Buffer | null> {
-    const k = p.toLowerCase().replace(/\\/g, '/').replace(/\/+/g, '/'), mine = this.own.get(k), w = mine ? { file: mine } : this.files.get(k);
+    const k = p.toLowerCase().replace(/\\/g, '/').replace(/\/+/g, '/'), mine = this.own.get(k), from = this.packed.get(k), w = mine ? { file: mine } : this.files.get(k) ?? (from ? { file: from } : undefined);
     if (!w) return null;
     try { return 'file' in w ? await fs.readFile(w.file) : await w.vpk.read(w.vpk.files.get(w.key)!); } catch (e) { console.error('Read failed', p, e); return null; }
   }
@@ -58,7 +60,7 @@ export class Content {
       if (l.length) tell(l);
     };
     for (const m of this.mounts) if (typeof m === 'string') try {
-      const e = watch(m, { recursive: true }, (_e, f) => { if (!f) return; const k = f.toLowerCase().replace(/\\/g, '/'); if (!/^(materials|models|sound)\/.+\.(vmt|vtf|mdl|vvd|vtx|phy|ani|wav|mp3)$/.test(k) || /^materials\/maps\/|^models\/mallet\//.test(k)) return; seen.add(k); clearTimeout(this.due); this.due = setTimeout(() => void go(), 400); });
+      const e = watch(m, { recursive: true }, (_e, f) => { if (!f) return; const k = f.toLowerCase().replace(/\\/g, '/'); if (!/^(materials|models|sound|particles|scripts|resource)\/.+\.(vmt|vtf|mdl|vvd|vtx|phy|ani|wav|mp3|pcf|txt|res)$/.test(k) || /^materials\/maps\/|^models\/mallet\//.test(k)) return; seen.add(k); clearTimeout(this.due); this.due = setTimeout(() => void go(), 400); });
       e.on('error', () => e.close()); this.eyes.push(e);
     } catch { /* this folder cannot be watched */ }
   }

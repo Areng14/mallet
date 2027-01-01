@@ -39,7 +39,7 @@ function shared(s: SceneParts): SceneParts {
 /** Threads that draw, this one with them, and for how many cubemaps each is worth starting. */
 const HANDS = 6, EACH = 4;
 /** Draws what every cubemap of a lit map sees and puts it in the map. Answers with how many were filled. */
-export async function fillCubes(map: string, g: Game, out = map, /** Pixels across, where the map asks for fewer. */ least = 0, /** The file whose threads can help, see `Help`. */ entry?: string, /** Lets smooth surfaces reflect the room, as in Mallet's look. */ gloss = false): Promise<number> {
+export async function fillCubes(map: string, g: Game, out = map, /** Pixels across, where the map asks for fewer. */ least = 0, /** The file whose threads can help, see `Help`. */ entry?: string, /** Lets smooth surfaces reflect the room, as in Mallet's look, and how strongly, 1 being usual. */ gloss?: number): Promise<number> {
   const bsp = readBSP(await fs.readFile(map)), spots = [...new Map(cubeSpots(bsp).map((p) => [p.file, p])).values()];
   if (!spots.length || !bsp.lumps[53].data.length) return 0;
   const c = await Content.open(g);
@@ -76,7 +76,7 @@ export async function fillCubes(map: string, g: Game, out = map, /** Pixels acro
       } catch { return null; }
     };
     const overs = new Map<string, Look | null>(), looks = new Map<string, Look | null>(), names = [...new Set(texNames(bsp).map((n) => n.toLowerCase()))].filter((n) => !/^tools\//.test(n));
-    await Promise.all(names.map(async (n) => { const l = await lookOf(n); if (gloss && l?.glow && !l.water) l.glow = gleam(l.glow); looks.set(n, l); overs.set(n, await overOf(n)); }));
+    await Promise.all(names.map(async (n) => { const l = await lookOf(n); if (gloss !== undefined && l?.glow && !l.water) l.glow = gleam(l.glow); looks.set(n, l); overs.set(n, await overOf(n)); }));
     const models = await propModels(bsp, c, standing(bsp).map((p) => p.model)), shown = new Map<string, Shown>(), lamps = new Map<string, Promise<Vec3 | null>>();
     // Props are drawn in one colour a part. Lamps among them have to shine.
     const lamp = (n: string) => { let r = lamps.get(n); if (!r) lamps.set(n, r = (async () => { if (!await read(`materials/${n}.vmt`)) return null; const l = await lookOf(n), o: Vec3 = [0, 0, 0]; if (l?.glow) l.glow.forEach((v, i) => { o[i % 3] += v * 3 / l.glow!.length; }); return o; })()); return r; };
@@ -94,9 +94,9 @@ export async function fillCubes(map: string, g: Game, out = map, /** Pixels acro
     const order = new Map(spots.map((p, i) => [p.file, i])); done = done.sort((a, b) => order.get(a.name)! - order.get(b.name)!);
     if (!done.length) return 0;
     let made = withPak(bsp, done.flatMap((d) => d.plain ? [d, d.plain] : [d]));
-    if (gloss) {
+    if (gloss !== undefined) {
       const mats = new Map(await Promise.all(names.map(async (n) => [n, await materialOf(n, read).catch(() => null)] as const))), have = new Set(done.map((d) => d.name));
-      made = withGloss(made, path.basename(map).replace(/\.bsp$/i, ''), spots.filter((s) => have.has(s.file)), (n) => mats.get(n) ?? null, (m) => writeKV([{ key: m.shader, kids: m.kids }]).join('\n') + '\n').bsp;
+      made = withGloss(made, path.basename(map).replace(/\.bsp$/i, ''), spots.filter((s) => have.has(s.file)), (n) => mats.get(n) ?? null, (m) => writeKV([{ key: m.shader, kids: m.kids }]).join('\n') + '\n', gloss).bsp;
     }
     await saveBSP(out, made);
     return done.length;

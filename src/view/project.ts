@@ -1,4 +1,5 @@
-import type { OpenProject, Project, ProjectFile } from '../api';
+import type { OpenProject, PackageFile, Project, ProjectFile } from '../api';
+import { type Letters, readText, textBytes } from '../core/textfile';
 import type { Editor } from './editor';
 import type { Entity } from '../core/model';
 import { Doc } from '../core/doc';
@@ -9,9 +10,13 @@ import { check, checkCalls, mapInfo, type MapInfo, namesIn, NO_MAP, scriptKey } 
 const PICTURE = /\.(png|jpe?g|webp|bmp|gif)$/i;
 /** Said when copied files may include some that come with the game. */
 export const UNSURE = " Steam's file list could not be read, so some of them may be the game's own.";
+/** A file of a kind the game reads, by its path in the game. Most have a page of their own. */
+export const isAsset = (p: string) => /^(materials\/.+\.(vmt|vtf)|models\/.+\.mdl|sound\/.+\.(wav|mp3)|particles\/.+\.pcf|(scripts|resource)\/.+\.(txt|res))$/i.test(p);
+export const isPackage = (p: string) => /\.vpk$/i.test(p);
+const isText = (p: string) => /\.(vmt|txt|res)$/i.test(p);
 const plain = (e: unknown) => (e as Error).message.replace(/^Error invoking.*?Error: /, '');
 /** A script or other file open in a tab. */
-export interface OpenFile { path: string; /** Null while it is read, and for files without text. */ text: string | null; /** Where to put the cursor. */ spot?: number; /** Goes up each time it is asked to go there. */ turn: number; unsaved: boolean; timer: number; /** It belongs to no project, so its path is its place on this computer. */ loose?: boolean; /** It came with the game, so it is only shown. */ locked?: boolean }
+export interface OpenFile { path: string; /** Null while it is read, and for files without text. */ text: string | null; /** Where to put the cursor. */ spot?: number; /** Goes up each time it is asked to go there. */ turn: number; unsaved: boolean; timer: number; /** It belongs to no project, so its path is its place on this computer. */ loose?: boolean; /** It came with the game, so it is only shown. */ locked?: boolean; /** How its letters are stored. */ as?: Letters; /** Which effect of the file to show. */ pick?: string; /** What a package holds. */ files?: PackageFile[] }
 /** The folder of files that belongs to the open map, and the scripts being written in it. */
 export class MapProject {
   info: Project | null = null; files: ProjectFile[] = []; maps: ProjectFile[] = [];
@@ -29,7 +34,7 @@ export class MapProject {
   /** What the file list is narrowed to. */
   query = '';
   private writing: Promise<void> = Promise.resolve(); private asked = 0;
-  constructor(private ed: Editor) { window.addEventListener('focus', () => void this.relook()); window.api.onGameFiles((l) => { ed.lib.changed(l); if (l.some((f) => /^(materials|models)\//.test(f.path))) ed.scene.forgetGame(); ed.check(); ed.redraw(); ed.notify(); }); window.api.onProject((l) => { void this.take(l).then(() => this.reread()); }); }
+  constructor(private ed: Editor) { window.addEventListener('focus', () => void this.relook()); window.api.onGameFiles((l) => { ed.lib.changed(l); if (l.some((f) => /\.pcf$/.test(f.path))) ed.particles.forget(); if (l.some((f) => /^(materials|models)\//.test(f.path))) ed.scene.forgetGame(); ed.check(); ed.redraw(); ed.notify(); }); window.api.onProject((l) => { void this.take(l).then(() => this.reread()); }); }
 
   async open(map: string | null) {
     await this.flush(); const was = this.info?.root;
@@ -49,7 +54,7 @@ export class MapProject {
   /** An open file, in the project or not. */
   tab(path: string | null) { return path === null ? undefined : this.tabs.get(path) ?? this.loose.get(path); }
   closeTab(path: string) {
-    if (this.loose.has(path)) { void this.flush(); if (this.at === path) this.at = null; this.loose.delete(path); this.ed.notify(); } else if (this.info) this.closeFile(this.info.root, path);
+    if (this.loose.has(path)) { void this.flush(); if (this.at === path) this.at = null; this.loose.delete(path); if (isPackage(path)) void window.api.closePackage(path); this.ed.notify(); } else if (this.info) this.closeFile(this.info.root, path);
   }
   /** Opens a script in a tab, by its name in the map or its place on this computer. */
   async openScript(name: string, spot?: number) {
@@ -60,8 +65,25 @@ export class MapProject {
     const same = [...this.loose.keys()].find((p) => p.toLowerCase() === s.path.toLowerCase()), f = same === undefined ? { path: s.path, text: s.text, turn: 0, unsaved: false, timer: 0, loose: true, locked: s.locked } as OpenFile : this.loose.get(same)!;
     if (!f.unsaved) { f.text = s.text; f.locked = s.locked; } this.loose.set(f.path, f); f.spot = spot; f.turn++; this.at = f.path; this.ed.prefsTab.front = false; this.ed.notify();
   }
+  /** Opens a package in a tab. Its files can be looked at while it is open. */
+  async openPackage(file: string) {
+    let r; try { r = await window.api.openPackage(file); } catch (e) { this.ed.say(`${file.split(/[\\/]/).pop()} was not opened: ${plain(e)}`, true); return; }
+    const same = [...this.loose.keys()].find((p) => p.toLowerCase() === r.path.toLowerCase()), f = same === undefined ? { path: r.path, text: null, turn: 0, unsaved: false, timer: 0, loose: true } as OpenFile : this.loose.get(same)!; f.files = r.files; f.turn++; this.loose.set(f.path, f); this.at = f.path; this.ed.prefsTab.front = false; this.ed.notify();
+  }
+  /** Opens a text file, which the game may know by name. */
+  async openText(file: string) { const k = /[\\/]((?:scripts|resource)[\\/].+\.(?:txt|res))$/i.exec(file)?.[1]; if (k && await window.api.asset(file).then((a) => !!a, () => false)) return this.openAsset(file); return this.openScript(file); }
+  /** Opens a material, texture, model, sound, effect file or list in a tab, by its path in the game or its place on this computer. */
+  async openAsset(name: string) {
+    let a; try { a = await window.api.asset(name); } catch (e) { this.ed.say(`${name.split(/[\\/]/).pop()} was not opened: ${plain(e)}`, true); return; }
+    if (!a) { this.ed.say(`There is no ${name.replace(/^(materials|models|sound|particles)\//, '')} in the game or the project.`, true); return; }
+    if (a.project) { if (!this.files.some((f) => f.path === a.path)) await this.again(); return this.show(this.files.find((f) => f.path.toLowerCase() === a.path.toLowerCase())?.path ?? a.path); }
+    const t = isText(a.path) ? readText(a.data) : null, text = t && t.text, f = this.loose.get(a.path) ?? { path: a.path, text, turn: 0, unsaved: false, timer: 0, loose: true, locked: a.locked } as OpenFile;
+    if (!f.unsaved) { f.text = text; f.as = t?.as; f.locked = a.locked; } this.loose.set(f.path, f); f.turn++; this.at = f.path; this.ed.prefsTab.front = false; this.ed.notify();
+  }
+  /** Brings a file that is open outside of the project to the front. */
+  front(f: OpenFile) { if (isPackage(f.path)) { f.turn++; this.at = f.path; this.ed.prefsTab.front = false; this.ed.notify(); return; } void (isAsset(f.path) ? this.openAsset(f.path) : this.openScript(f.path.replace(/^game:/, ''))); }
   /** Another program may have changed an open script while Mallet was behind it. */
-  private async relook() { for (const f of [...this.loose.values()]) if (!f.locked && !f.unsaved) { const was = f.text, s = await window.api.readScript(f.path).catch(() => null); if (s && !f.unsaved && f.text === was && s.text !== was) { f.text = s.text; this.ed.notify(); } } }
+  private async relook() { for (const f of [...this.loose.values()]) if (!f.locked && !f.unsaved && !isAsset(f.path) && !isPackage(f.path)) { const was = f.text, s = await window.api.readScript(f.path).catch(() => null); if (s && !f.unsaved && f.text === was && s.text !== was) { f.text = s.text; this.ed.notify(); } } }
   isMap(path: string) { return !path.includes('/') && /\.vmf$/i.test(path); }
   isOpen(path: string) { return !!this.ed.path && this.ed.path.toLowerCase() === this.placeOf(path).toLowerCase(); }
   placeOf(path: string) { return `${this.info?.root ?? ''}\\${path.replace(/\//g, '\\')}`; }
@@ -86,6 +108,7 @@ export class MapProject {
     this.ed.lib.setProject(l.map((f) => f.path.toLowerCase()), changed.map((p) => p.toLowerCase()));
     for (const k of [...this.scripts.keys()]) if (!l.some((f) => f.path === k)) this.scripts.delete(k);
     await Promise.all(l.filter((f) => f.path.toLowerCase().endsWith('.nut') && this.scripts.get(f.path)?.time !== f.time).map(async (f) => { const text = await window.api.readProject(f.path).catch(() => null); if (text !== null) this.scripts.set(f.path, { time: f.time, text }); }));
+    if (changed.some((p) => /\.pcf$/i.test(p))) this.ed.particles.forget();
     if (!first) { if (changed.some((p) => /^(materials|models)\//i.test(p))) this.ed.scene.forgetGame(); if (changed.some((p) => /\.vmf$/i.test(p))) { this.ed.lib.forgetInstances(); this.ed.scene.rebuildAll(); } this.ed.check(); }
     this.ed.redraw(); this.ed.notify(); void this.sweep();
   }
@@ -155,7 +178,7 @@ export class MapProject {
     if (!this.info || !this.files.length) return;
     const n = ++this.asked, used = await window.api.projectUsed(this.ed.doc.text()).catch(() => null);
     if (!used || n !== this.asked) return;
-    const u = new Set(used); this.unused = new Set(this.files.filter((f) => !u.has(f.path.toLowerCase())).map((f) => f.path)); this.ed.notify();
+    const u = new Set(used); this.unused = new Set(this.files.filter((f) => !u.has(f.path.toLowerCase()) && !/^resource\//i.test(f.path)).map((f) => f.path)); this.ed.notify();
   }
   /** Another program saved a file that is open here. What is being typed wins. */
   private reread() {
@@ -165,8 +188,8 @@ export class MapProject {
     }
   }
   private async load(f: OpenFile) {
-    if (!/\.(nut|vmt|txt|cfg)$/i.test(f.path) || f.unsaved) return; const was = f.text;
-    const t = await window.api.readProject(f.path).catch((e) => { if (was === null) this.ed.say(plain(e), true); return null; });
+    if (!/\.(nut|vmt|txt|cfg|res)$/i.test(f.path) || f.unsaved) return; const was = f.text;
+    const t = await (isAsset(f.path) ? window.api.asset(f.path).then((a) => { if (!a) throw new Error('The file is missing.'); const t = readText(a.data); f.as = t.as; return t.text; }) : window.api.readProject(f.path)).catch((e) => { if (was === null) this.ed.say(plain(e), true); return null; });
     if (t !== null && !f.unsaved && f.text === was && t !== was) { f.text = t; this.ed.notify(); }
   }
   async show(path: string, spot?: number) {
@@ -184,7 +207,7 @@ export class MapProject {
   async flush() {
     for (const f of [...this.tabs.values(), ...this.loose.values()]) {
       clearTimeout(f.timer); if (!f.unsaved || f.text === null) continue; const text = f.text; f.unsaved = false;
-      this.writing = this.writing.then(() => (f.loose ? window.api.writeScript(f.path, text) : window.api.writeProject(f.path, text))).catch((e) => { f.unsaved = true; this.ed.say(`${f.path} was not saved: ${plain(e)}`, true); });
+      this.writing = this.writing.then(() => (isAsset(f.path) ? window.api.writeAsset(f.path, textBytes(text, f.as)) : f.loose ? window.api.writeScript(f.path, text) : window.api.writeProject(f.path, text))).catch((e) => { f.unsaved = true; this.ed.say(`${f.path} was not saved: ${plain(e)}`, true); });
     }
     return this.writing;
   }

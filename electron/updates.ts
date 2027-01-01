@@ -68,8 +68,8 @@ export function startUpdates(ipc: IpcMain, o: { win: () => BrowserWindow | null;
 
   ipc.handle('updates', () => ({ ...s }));
   ipc.handle('checkUpdates', async () => { await check(true); return { ...s }; });
-  /** Closes Mallet, puts the new version in place and opens it again with the same map. */
-  ipc.handle('restartToUpdate', (_e, file: unknown) => { if (s.step !== 'ready') return; restart = typeof file === 'string' && /\.(vmf|vmx)$/i.test(file) && path.isAbsolute(file) ? [file] : []; o.close(); });
+  /** Closes Mallet, puts the new version in place and opens it again with the same maps, the last one in front. */
+  ipc.handle('restartToUpdate', (_e, files: unknown) => { if (s.step !== 'ready') return; restart = (Array.isArray(files) ? files : []).filter((f): f is string => typeof f === 'string' && /\.(vmf|vmx)$/i.test(f) && path.isAbsolute(f)).slice(-40); o.close(); });
   if (!from) return { stop() {}, ending() {} };
   const auto = async () => { if (o.wanted()) await check(false); };
   void tidy().catch(() => {}).then(() => setTimeout(() => void auto(), test ? 500 : 8000)); setInterval(() => void auto(), 6 * HOUR).unref();

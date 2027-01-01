@@ -9,7 +9,7 @@ import { faceFrames, shiftFrame, SURF } from './luxels';
 /** A material with its patches filled in. */
 export interface GlossMaterial { shader: string; kids: KV[] }
 /** How much stronger a surface reflects where it had a stock picture and where it had a cubemap already, and how strong where it had nothing. */
-export const STOCK = 2, REAL = 2, TILE = 0.1;
+export const STOCK = 1.5, REAL = 1.5, TILE = 0.075;
 /** What faces up more than this is a floor and stays as it is: a room reflected in it looks like water. */
 const UPWARD = 0.7;
 /** How much of that is left on ceilings. Their small ribs are seen from far away and at a low angle, and would flicker. */
@@ -37,7 +37,7 @@ export function glossy(name: string, m: GlossMaterial, cube: string, /** How muc
   const old = get('$envmap'), real = !!old && CUBE.test(old); if (!old && (!SMOOTH.test(name) || ROUGH.test(name))) return null;
   // White tiles come clean and mouldy under names that do not tell, but the picture of a dirty one is darker.
   const clean = !old && /white_/i.test(name) ? Math.max(0, Math.min(1, (bright - 0.5) / 0.15)) : 1; if (clean < 0.1) return null;
-  const own = num(get('$envmaptint')), full: Vec3 = old ? own.map((v) => Math.min(real ? 0.4 : 1, v * (real ? REAL : STOCK))) as Vec3 : [TILE * clean, TILE * clean, TILE * clean], tint = full.map((v) => v * much) as Vec3;
+  const own = num(get('$envmaptint')), full: Vec3 = old ? own.map((v) => Math.min(real ? 0.3 : 1, v * (real ? REAL : STOCK))) as Vec3 : [TILE * clean, TILE * clean, TILE * clean], tint = full.map((v) => v * much) as Vec3;
   const set: Record<string, string> = { $envmap: cube, $envmaptint: `[ ${tint.map((v) => Math.round(v * 1000) / 1000).join(' ')} ]`, $envmapsaturation: '1', $envmapcontrast: '0.3', $envmaplightscale: '0.35', ...(old && !real ? {} : { $fresnelreflection: '0.25' }) };
   // What a material says for HDR alone would win over what is set here.
   // The fine dimples of white tiles take the place of a reflection. Numbers are left over from tints without quotes.
@@ -48,10 +48,10 @@ export function glossy(name: string, m: GlossMaterial, cube: string, /** How muc
 /** How much stronger glass reflects the room than the stock picture it came with, which is brighter than most rooms. */
 export const GLASS = 1.5;
 /** Glass that reflects `cube` in place of the stock picture of a black wall. Null for what is no glass, and for glass that has a cubemap or reflects nothing. */
-export function glassy(name: string, m: GlossMaterial, cube: string): KV[] | null {
+export function glassy(name: string, m: GlossMaterial, cube: string, much = 1): KV[] | null {
   if (!/glass|window/i.test(name) || !/^(lightmappedgeneric|refract)$/.test(m.shader) || m.kids.some((x) => /^proxies$/i.test(x.key))) return null;
   const get = (k: string) => m.kids.find((x) => x.key.toLowerCase() === k && x.value !== undefined)?.value, old = get('$envmap'); if (!old || CUBE.test(old) || m.shader !== 'refract' && !(Number(get('$translucent') ?? 0) > 0)) return null;
-  const set: Record<string, string> = { $envmap: cube, $envmaptint: `[ ${num(get('$envmaptint')).map((v) => Math.round(Math.min(1, v * GLASS) * 1000) / 1000).join(' ')} ]`, $envmapsaturation: '1' };
+  const set: Record<string, string> = { $envmap: cube, $envmaptint: `[ ${num(get('$envmaptint')).map((v) => Math.round(Math.min(1, v * GLASS * much) * 1000) / 1000).join(' ')} ]`, $envmapsaturation: '1' };
   return [...m.kids.filter((x) => !(x.key.toLowerCase() in set)).map((x) => x.kids && /hdr/i.test(x.key) ? { ...x, kids: x.kids.filter((k) => !k.key.toLowerCase().startsWith('$envmap')) } : x).filter((x) => !x.kids || x.kids.length), ...Object.entries(set).map(([key, value]) => ({ key, value }) as KV)];
 }
 /** Whether nothing solid of the world lies between two places. */
@@ -68,7 +68,7 @@ export function sightOf(b: Bsp): (a: Vec3, c: Vec3) => boolean {
   return (a, c) => go(0, a, c);
 }
 /** The map with materials of its own for all that shines. `write` turns a material into text. */
-export function withGloss(b: Bsp, map: string, spots: Spot[], material: (name: string) => GlossMaterial | null, write: (m: GlossMaterial) => string): { bsp: Bsp; surfaces: number } {
+export function withGloss(b: Bsp, map: string, spots: Spot[], material: (name: string) => GlossMaterial | null, write: (m: GlossMaterial) => string, /** How strong it all is, 1 being usual. */ much = 1): { bsp: Bsp; surfaces: number } {
   if (!spots.length) return { bsp: b, surfaces: 0 };
   const names = texNames(b), F = faces(b), T = texinfos(b), D = texdatas(b), fr = faceFrames(b, names), clear = sightOf(b), home = `maps/${map.toLowerCase()}`;
   const cubeOf = spots.map((s) => s.file.replace(/^materials\//, '').replace(/(\.hdr)?\.vtf$/, '')), able = new Map<number, boolean>(), clearOnes = new Set<number>(), made = new Map<string, number>(), files = new Map<string, Uint8Array>(), strings: string[] = [], to = new Map<number, number>(), first = b.lumps[LUMP.TEXDATA_STRING_TABLE].data.length / 4;
@@ -106,7 +106,7 @@ export function withGloss(b: Bsp, map: string, spots: Spot[], material: (name: s
     if (d === undefined) {
       if (D.length >= DATAS) return;
       const name = `${home}/${bare(from)}_${spots[best.k].at.map(Math.trunc).join('_')}_g${above ? 'c' : ''}`, m = material(from)!;
-      d = D.length; made.set(key, d); D.push({ ...D[t.texdata], name: first + strings.length }); strings.push(name); files.set(`materials/${name}.vmt`, new TextEncoder().encode(write({ shader: m.shader, kids: clearOnes.has(t.texdata) ? glassy(bare(from), m, cubeOf[best.k])! : glossy(bare(from), m, cubeOf[best.k], shine(t.texdata), above ? ABOVE : 1)! })));
+      d = D.length; made.set(key, d); D.push({ ...D[t.texdata], name: first + strings.length }); strings.push(name); files.set(`materials/${name}.vmt`, new TextEncoder().encode(write({ shader: m.shader, kids: clearOnes.has(t.texdata) ? glassy(bare(from), m, cubeOf[best.k], much)! : glossy(bare(from), m, cubeOf[best.k], shine(t.texdata), (above ? ABOVE : 1) * much)! })));
     }
     to.set(i, d);
   });

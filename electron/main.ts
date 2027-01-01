@@ -4,7 +4,7 @@ import { existsSync, type FSWatcher, promises as fs, readFileSync, watch } from 
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { keepVersion, readVersion, versions } from './versions';
-import type { CompileEvent, CompileJob, Game, MapFile, OpenedGame, OpenProject, Project, ProjectFile, Recovery, Settings } from '../src/api';
+import type { Asset, CompileEvent, CompileJob, Game, MapFile, OpenedGame, OpenProject, Project, ProjectFile, Recovery, Settings } from '../src/api';
 import { addonsOf, stopCompile } from './compile';
 import { make } from './play';
 import { canPublish, compiledOf, publish, stopPublish, workshopItems } from './publish';
@@ -13,16 +13,22 @@ import type { PublishJob } from '../src/core/workshop';
 import { materialTypes } from './mattypes';
 import { Content } from './content';
 import { cleanName, type PropJob } from '../src/core/propper';
-import { makeProp } from './propper';
+import type { ModelJob } from '../src/core/tomdl';
+import { buildModel, makeModel, makeProp } from './propper';
 import { findGames } from './games';
 import { radFiles } from './light';
 import { startMcp, turn } from './mcp';
 import { startFiles } from './mcp-files';
 import { startUpdates } from './updates';
 import { shippedIn } from './pack';
+import { canShoot } from './ingame';
+import { notePicture, playtest, walkOf } from './playtest';
+import { PLAY, splitArgs } from '../src/core/args';
 import { openWithBefore, openWithMallet, opensWith } from './assoc';
 import { readScript, scriptBytes } from './scripts';
 import { bundle, unbundle } from './bundle';
+import { closePackage, fromPackages, makePackage, openPackage, unpack } from './packages';
+import { openCompiled } from './opened';
 import { addMap, addTexture, filesOf, inside, KINDS, makeProject, mapsOf, projectOf, usedBy, usesOf } from './project';
 
 if (process.env.MALLET_DATA) app.setPath('userData', process.env.MALLET_DATA);
@@ -44,6 +50,7 @@ async function readMap(file: string): Promise<MapFile> {
   try { text = new TextDecoder('utf-8', { fatal: true }).decode(b); latin.delete(file); } catch { text = b.toString('latin1'); latin.add(file); }
   return { path: file, text };
 }
+const packed = new Map<string, string>(); /** What was written into the game's folder this time, for when Steam's list of files is missing. */ const written = new Set<string>();
 let project: Project | null = null, eyes: FSWatcher | null = null, look: NodeJS.Timeout | undefined;
 async function projectFiles(): Promise<ProjectFile[]> {
   const p = project, files = p ? await filesOf(p.root) : [];
@@ -60,9 +67,12 @@ async function openProject(map: string | null): Promise<OpenProject | null> {
   return { project: p, files };
 }
 const mine = () => { if (!project) throw new Error('This map is not in a project.'); return project; };
-const FOLDER: Record<string, string> = { wav: 'sound', mp3: 'sound', nut: 'scripts/vscripts', vmt: 'materials', vtf: 'materials', mdl: 'models', vvd: 'models', vtx: 'models', phy: 'models', ani: 'models', pcf: 'particles', vmf: 'instances' };
+const FOLDER: Record<string, string> = { wav: 'sound', mp3: 'sound', nut: 'scripts/vscripts', vmt: 'materials', vtf: 'materials', mdl: 'models', vvd: 'models', vtx: 'models', phy: 'models', ani: 'models', pcf: 'particles', txt: 'scripts', res: 'resource', vmf: 'instances' };
+const SOUNDS = ['wav', 'mp3', 'ogg', 'flac', 'm4a'];
 const isMap = (p: string) => /\.(vmf|vmx)$/i.test(p), isBundle = (p: string) => /\.(mallet|zip)$/i.test(p);
 
+/** The folder a model is being taken apart into. */ let exported: string | null = null;
+const SHAPES = ['glb', 'fbx', 'obj', 'smd'];
 const PICTURES = ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif'];
 const handlers: Record<string, (...a: any[]) => unknown> = {
   settings: async (): Promise<Settings> => { try { return { recent: [], ...JSON.parse(await fs.readFile(settingsFile(), 'utf8')) }; } catch { return { recent: [] }; } },
@@ -71,7 +81,7 @@ const handlers: Record<string, (...a: any[]) => unknown> = {
   openGame: async (id: string): Promise<OpenedGame> => {
     const g = (await (games ??= findGames())).find((x) => x.id === id);
     if (!g) throw new Error('That game is no longer installed.');
-    const next = await Content.open(g);
+    const next = await Content.open(g); next.packed = packed;
     await content?.close();
     content = next; game = g; await projectFiles(); next.watch((l) => { if (content === next) win?.webContents.send('game-files', l); });
     const includes: Record<string, string> = {}, dir = path.dirname(g.fgd);
@@ -79,18 +89,37 @@ const handlers: Record<string, (...a: any[]) => unknown> = {
     return { game: g, addons: !!addonsOf(g), rad: await radFiles(g, '', [], undefined, next), fgd: await fs.readFile(g.fgd, 'latin1'), includes, materials: next.list('materials/', '.vmt'), models: next.list('models/', '.mdl'), particles: next.list('particles/', '.pcf'), scripts: next.list('scripts/vscripts/', '.nut'), scenes: next.list('scenes/', '.vcd').map((x) => (x.startsWith('scenes/') ? x : 'scenes/' + x + (x.endsWith('.vcd') ? '' : '.vcd'))), sounds: [...next.list('sound/', '.wav').map((s) => s + '.wav'), ...next.list('sound/', '.mp3').map((s) => s + '.mp3')], soundScripts: next.list('scripts/', '.txt').filter((s) => /^(game_sounds|level_sounds|npc_sounds|vo_|.*_sounds)/.test(s) && !/manifest$/.test(s)).map((s) => `scripts/${s}.txt`) };
   },
   // Compiled maps come and go while Mallet runs, so they are not in the list of the game's files.
-  read: async (p: string) => (game && /^maps\/[^\\/:]+\.bsp$/i.test(p) ? await fs.readFile(path.join(game.dir, p)).catch(() => null) : null) ?? await content?.read(p) ?? null,
+  read: async (p: string) => (game && /^maps\/[^\\/:]+\.bsp$/i.test(p) ? await fs.readFile(path.join(game.dir, p)).catch(() => null) : null) ?? await content?.read(p) ?? await fromPackages(p.toLowerCase().replace(/\\/g, '/')),
   inflate: (d: Uint8Array, m: number) => m === 93 ? (zlib as any).zstdDecompressSync(d) : zlib.inflateSync(d),
   pickPicture: async () => (await dialog.showOpenDialog(win!, { filters: [{ name: 'Pictures', extensions: PICTURES }], properties: ['openFile'] })).filePaths[0] ?? null,
   makeProp: async (j: PropJob) => {
     if (!game || !content) throw new Error('Choose a game first.'); const p = project, c = content, to = p?.root ?? game.dir, files = await makeProp(game, c, to, j); if (c !== content) return;
     if (p && p === project) win?.webContents.send('project', await projectFiles()); else c.put(to, files); win?.webContents.send('game-files', files.filter((f) => !f.startsWith('modelsrc/')).map((path) => ({ path, there: true })));
   },
+  makeModel: async (j: ModelJob) => {
+    if (!game || !content) throw new Error('Choose a game first.'); const p = project, c = content, to = p?.root ?? game.dir, files = await makeModel(game, c, to, j); if (c !== content) return;
+    if (p && p === project) win?.webContents.send('project', await projectFiles()); else c.put(to, files); win?.webContents.send('game-files', files.map((path) => ({ path, there: true })));
+  },
+  pickShape: async () => (await dialog.showOpenDialog(win!, { filters: [{ name: '3D models', extensions: SHAPES }], properties: ['openFile'] })).filePaths[0] ?? null,
+  readShape: async (f: string) => { if (!SHAPES.includes(path.extname(f).slice(1).toLowerCase())) return null; const s = await fs.stat(f).catch(() => null); if (s && s.size > 256 * 1024 * 1024) throw new Error('This file is too large.'); return fs.readFile(f).catch(() => null); },
+  exportTo: async (name: string) => {
+    const dir = (await dialog.showOpenDialog(win!, { title: 'Choose where to put the files', buttonLabel: 'Save here', defaultPath: app.getPath('documents'), properties: ['openDirectory', 'createDirectory'] })).filePaths[0]; if (!dir) return null;
+    const base = path.join(dir, cleanName(name).split('/').pop() || 'model'); let to = base; for (let i = 2; existsSync(to); i++) to = `${base}_${i}`; await fs.mkdir(to); return exported = to;
+  },
+  exportFile: async (file: string, body: string | Uint8Array) => { if (!exported) throw new Error('No folder was chosen.'); const at = path.resolve(exported, file); if (!at.startsWith(exported + path.sep)) throw new Error('That name cannot be used for a file.'); await fs.mkdir(path.dirname(at), { recursive: true }); await fs.writeFile(at, typeof body === 'string' ? body : Buffer.from(body)); },
   propSource: async (model: string) => { const f = `modelsrc/${cleanName(model)}.vmf`; for (const d of [project?.root, game?.dir]) { const t = d && await fs.readFile(path.join(d, f), 'latin1').catch(() => null); if (t) return t; } return null; },
   readPicture: async (f: string) => (PICTURES.includes(path.extname(f).slice(1).toLowerCase()) ? await fs.readFile(f).catch(() => null) : null),
   savePicture: async (name: string, data: string) => { const r = await dialog.showSaveDialog(win!, { filters: [{ name: 'Picture', extensions: ['jpg'] }], defaultPath: path.join(app.getPath('pictures'), path.basename(name)) }); if (!r.filePath) return null; await fs.writeFile(r.filePath, Buffer.from(data, 'base64')); return r.filePath; },
-  pickOpen: async (mapsOnly?: boolean, dir?: string) => { const r = await dialog.showOpenDialog(win!, { filters: [mapsOnly ? { name: 'Maps', extensions: ['vmf'] } : { name: 'Maps, projects and scripts', extensions: ['vmf', 'vmx', 'mallet', 'nut'] }], defaultPath: dir ?? game?.mapDir, properties: ['openFile'] }); return r.filePaths[0] ?? null; },
+  pickOpen: async (mapsOnly?: boolean, dir?: string) => { const r = await dialog.showOpenDialog(win!, { filters: [mapsOnly ? { name: 'Maps', extensions: ['vmf'] } : { name: 'Everything Mallet opens', extensions: ['vmf', 'vmx', 'bsp', 'mallet', 'nut', 'vmt', 'vtf', 'mdl', 'wav', 'mp3', 'ogg', 'flac', 'pcf', 'vpk', 'qc', 'qci', 'txt', 'res', 'cfg', 'vdf', 'fgd', 'rad', 'glb', 'fbx', 'obj', 'smd'] }], defaultPath: dir ?? game?.mapDir, properties: ['openFile'] }); return r.filePaths[0] ?? null; },
   pickSave: async (suggest: string) => { const r = await dialog.showSaveDialog(win!, { filters: [{ name: 'Map', extensions: ['vmf'] }], defaultPath: path.isAbsolute(suggest) ? suggest : path.join(game?.mapDir ?? '', suggest) }); return r.filePath || null; },
+  openCompiled: async (f: string) => {
+    if (!/\.bsp$/i.test(f)) throw new Error('Not a compiled map.');
+    const all = path.join(data(), 'opened'), to = path.join(all, key(f.toLowerCase())), r = await openCompiled(f, to);
+    // What earlier maps left here goes away after a month.
+    for (const d of await fs.readdir(all).catch(() => [] as string[])) { const at = path.join(all, d), s = await fs.stat(at).catch(() => null); if (s && at !== to && Date.now() - s.mtimeMs > 30 * 864e5 && ![...packed.values()].some((x) => x.startsWith(at + path.sep))) await fs.rm(at, { recursive: true, force: true }).catch(() => {}); }
+    for (const [k, at] of r.files) packed.set(k, at); win?.webContents.send('game-files', r.files.map(([p]) => ({ path: p, there: true })));
+    return { text: r.text, lost: r.lost, files: r.files.length };
+  },
   readMap: (p: string) => { if (!isMap(p)) throw new Error('Not a map file.'); return readMap(p); },
   saveMap: async (p: string, text: string) => {
     if (!/\.vmf$/i.test(p)) throw new Error('Maps are saved as .vmf files.');
@@ -125,10 +154,14 @@ const handlers: Record<string, (...a: any[]) => unknown> = {
     if (!game) throw new Error('Choose a game first.');
     const say = (e: CompileEvent) => win?.webContents.send('compile', e);
     if (turn.taken) { say({ type: 'done', ok: false, message: 'A compile is already running.' }); return; }
-    turn.taken = true;
-    try { await make(game, job, say, (m, f) => handlers.readInstance(m, f) as Promise<MapFile | null>); } finally { turn.taken = false; }
+    turn.taken = true; const g = game, notes = job.run && job.notes && canShoot(g); let ok = false;
+    try { await make(game, notes ? { ...job, run: false } : job, notes ? (e) => { if (e.type === 'done') ok = e.ok; say(e); } : say, (m, f) => handlers.readInstance(m, f) as Promise<MapFile | null>); } finally { turn.taken = false; }
+    if (ok) void playNow(job.tools?.game ? { ...g, exe: job.tools.game } : g, job.map, path.basename(job.map).replace(/\.vmf$/i, '') + (job.part ? '_part' : job.here ? '_here' : ''), splitArgs(job.more?.game ?? PLAY));
   },
   stopCompile,
+  playtest: async (map: string) => { if (!game || !canShoot(game)) throw new Error('This works with Portal 2 only.'); void playNow(game, map, path.basename(map).replace(/\.vmf$/i, ''), splitArgs(PLAY)); },
+  walkOf: async (map: string) => walkOf(playDir(), key(map.toLowerCase())),
+  notePicture: async (id: string) => notePicture(playDir(), id),
   compiledMap: async (map: string) => (game && canPublish(game) ? compiledOf(game, map) : null),
   workshopItems: async () => { if (!game) throw new Error('Choose a game first.'); return workshopItems(game); },
   publishMap: async (map: string, job: PublishJob) => { if (!game) throw new Error('Choose a game first.'); return publish(game, map, job, (e) => win?.webContents.send('publish', e)); },
@@ -173,11 +206,45 @@ const handlers: Record<string, (...a: any[]) => unknown> = {
     const a = prefab(from, '.vmf'), b = prefab(to, '.vmf'); if (a.toLowerCase() !== b.toLowerCase() && existsSync(b)) throw new Error('A prefab with this name exists there.');
     await fs.mkdir(path.dirname(b), { recursive: true }); await fs.rename(a, b); await fs.rm(prefab(to, '.png'), { force: true }).catch(() => {}); await fs.rename(prefab(from, '.png'), prefab(to, '.png')).catch(() => {}); await emptied(from);
   },
+  asset: async (f: string): Promise<Asset | null> => {
+    if (!content || !game) throw new Error('Choose a game first.'); let p = f.replace(/\\/g, '/');
+    if (path.isAbsolute(f)) { const m = /\/((?:materials|models|sound|particles|scripts|resource)\/.+)$/i.exec(p), k = m?.[1].toLowerCase(), at = k && content.loose(k); if (!k || !at || path.resolve(at).toLowerCase() !== path.resolve(f).toLowerCase()) throw new Error('This file is outside of the game and the open project. Add it to a project first.'); p = k; }
+    p = p.toLowerCase(); const data = await content.read(p) ?? await fromPackages(p); if (!data) return null; const at = content.loose(p), home = project && at ? path.relative(project.root, at) : null, own = shippedIn(game.dir), here = home !== null && !home.startsWith('..') && !path.isAbsolute(home);
+    return { path: here ? home.replace(/\\/g, '/') : p, data, file: at, project: here, locked: !at || packed.get(p) === at || (!here && (own ? own(at) : true)) };
+  },
+  writeAsset: async (f: string, body: string | Uint8Array, fresh?: boolean) => {
+    if (!content || !game) throw new Error('Choose a game first.'); const p = f.toLowerCase().replace(/\\/g, '/'), c = content, own = shippedIn(game.dir);
+    if (!/^(materials\/[^:*?"<>|]+\.(vmt|vtf)|sound\/[^:*?"<>|]+\.wav|particles\/[^:*?"<>|]+\.pcf|scripts\/[^:*?"<>|]+\.txt|resource\/[^:*?"<>|]+\.(txt|res|dat))$/.test(p) || p.split('/').some((x) => !x || /^\.+$/.test(x))) throw new Error('That name cannot be used for a file.');
+    const at = packed.get(p) === c.loose(p) ? null : c.loose(p), to = at && !fresh ? at : path.join(project?.root ?? game.dir, p);
+    if (!project || !to.toLowerCase().startsWith(project.root.toLowerCase() + path.sep)) { if (existsSync(to) && (own ? own(to) : !written.has(to.toLowerCase()))) throw new Error('That file came with the game, so it stays as it is.'); written.add(to.toLowerCase()); }
+    if (fresh && (existsSync(to) || c.has(p))) throw new Error('A file with that name exists already.');
+    await fs.mkdir(path.dirname(to), { recursive: true }); await writeSafe(to, typeof body === 'string' ? body : Buffer.from(body));
+    if (project && to.toLowerCase().startsWith(project.root.toLowerCase() + path.sep)) win?.webContents.send('project', await projectFiles()); else { c.put(to.slice(0, -p.length - 1), [p]); win?.webContents.send('game-files', [{ path: p, there: true }]); }
+  },
+  openPackage, closePackage,
+  /** Puts files of a package in the project, or in a new folder in a place the user picks. */
+  unpack: async (f: string, files: string[], mineToo: boolean) => {
+    if (mineToo) { const p = mine(), ok = files.filter((x) => KINDS.includes(x.split('/')[0])), r = await unpack(f, ok, p.root); if (p === project) win?.webContents.send('project', await projectFiles()); return { dir: p.root, made: r.made.length, left: files.length - r.made.length }; }
+    const dir = (await dialog.showOpenDialog(win!, { title: 'Choose where to put the files', buttonLabel: 'Save here', defaultPath: app.getPath('documents'), properties: ['openDirectory', 'createDirectory'] })).filePaths[0]; if (!dir) return null;
+    const base = path.join(dir, path.basename(f).replace(/(_dir)?\.vpk$/i, '')); let to = base; for (let i = 2; existsSync(to); i++) to = `${base}_${i}`; await fs.mkdir(to); const r = await unpack(f, files, to); return { dir: to, made: r.made.length, left: r.left.length };
+  },
+  makePackage: async () => {
+    const p = mine(), r = await dialog.showSaveDialog(win!, { filters: [{ name: 'Package', extensions: ['vpk'] }], defaultPath: path.join(app.getPath('documents'), p.name + '.vpk') }); if (!r.filePath) return null;
+    const l = (await filesOf(p.root, KINDS)).filter((f) => !/\.(tmp|bak)$/i.test(f.path)); await writeSafe(r.filePath, Buffer.from(await makePackage(l.map((f) => ({ path: f.path, file: path.join(p.root, f.path) }))))); return r.filePath;
+  },
+  buildModel: async (f: string) => {
+    if (!game || !content) throw new Error('Choose a game first.'); if (!path.isAbsolute(f) || !/\.qc$/i.test(f) || !existsSync(f)) throw new Error('Not a model script.');
+    const p = project, c = content, to = p?.root ?? game.dir, own = shippedIn(game.dir), r = await buildModel(game, f, to, (x) => !p && existsSync(x) && (own ? own(x) : !written.has(x.toLowerCase()))); for (const x of r.files) written.add(path.join(to, x).toLowerCase());
+    if (c === content && r.files.length) { if (p && p === project) win?.webContents.send('project', await projectFiles()); else c.put(to, r.files); win?.webContents.send('game-files', r.files.map((path) => ({ path, there: true }))); } return r;
+  },
+  pickSound: async () => (await dialog.showOpenDialog(win!, { filters: [{ name: 'Sounds', extensions: SOUNDS }], properties: ['openFile'] })).filePaths[0] ?? null,
+  readSound: async (f: string) => { if (!SOUNDS.includes(path.extname(f).slice(1).toLowerCase())) return null; const s = await fs.stat(f).catch(() => null); if (s && s.size > 256 * 1024 * 1024) throw new Error('This file is too large.'); return fs.readFile(f).catch(() => null); },
+  savePng: async (name: string, data: Uint8Array) => { const r = await dialog.showSaveDialog(win!, { filters: [{ name: 'Picture', extensions: ['png'] }], defaultPath: path.join(app.getPath('pictures'), path.basename(name)) }); if (!r.filePath) return null; await fs.writeFile(r.filePath, Buffer.from(data)); return r.filePath; },
   addTexture: (name: string, rgba: Uint8Array, w: number, h: number) => addTexture(mine(), name, rgba, w, h),
   addFiles: async (list: string[]) => {
     const p = mine(), left: string[] = [];
     for (const f of list) {
-      const kind = FOLDER[path.extname(f).slice(1).toLowerCase()], home = kind && /^(materials|models|sound)$/.test(kind) ? `${kind}/${p.name}` : kind, to = home && path.join(p.root, home, path.basename(f).toLowerCase());
+      const kind = FOLDER[path.extname(f).slice(1).toLowerCase()], home = /^(closecaption|subtitles)_/i.test(path.basename(f)) ? 'resource' : kind && /^(materials|models|sound)$/.test(kind) ? `${kind}/${p.name}` : kind, to = home && path.join(p.root, home, path.basename(f).toLowerCase());
       if (!to || existsSync(to)) { left.push(path.basename(f)); continue; }
       await fs.mkdir(path.dirname(to), { recursive: true });
       // Something may have put a file there since the check.
@@ -213,10 +280,12 @@ const prefabFiles = async () => { const l = await fs.readdir(prefabDir(), { with
 const emptied = async (name: string) => { if (name.includes('/')) await fs.rmdir(path.dirname(prefab(name, '.vmf'))).catch(() => {}); };
 const key = (id: string) => createHash('sha1').update(id).digest('hex').slice(0, 16);
 
+const playDir = () => path.join(app.getPath('userData'), 'playtests');
+const playNow = (g: Game, map: string, name: string, args: string[]) => playtest(g, playDir(), key(map.toLowerCase()), map, name, (e) => { if (win && !win.isDestroyed()) win.webContents.send('playtest', e); }, { args });
 /** Files from outside that came before the window could open them, or null once it can. */
 let waiting: string[] | null = [];
 const openFile = (f?: string) => { if (!f) return; const p = path.resolve(f); if (waiting) waiting.push(p); else win?.webContents.send('open-file', p); };
-const fileArg = (argv: string[]) => argv.slice(1).find((a) => (isMap(a) || /\.(mallet|nut)$/i.test(a)) && existsSync(a));
+const fileArgs = (argv: string[]) => argv.slice(1).filter((a) => (isMap(a) || /\.(bsp|mallet|nut)$/i.test(a)) && existsSync(a));
 function bars(dark: boolean) { return { color: dark ? '#1b1c1f' : '#f4f4f5', symbolColor: dark ? '#c9cbd1' : '#3a3c42', height: Math.round(40 * zoom) }; }
 
 /** The Properties window. The page draws into it directly; here it only gets its frame and place on screen. */
@@ -288,8 +357,8 @@ function create() {
 }
 if (!process.env.MALLET_TEST && !app.requestSingleInstanceLock()) app.quit();
 else {
-  app.on('second-instance', (_e, argv) => { win?.show(); openFile(fileArg(argv)); });
-  openFile(fileArg(process.argv));
+  app.on('second-instance', (_e, argv) => { win?.show(); fileArgs(argv).forEach((f) => openFile(f)); });
+  fileArgs(process.argv).forEach((f) => openFile(f));
   app.setAppUserModelId('Mallet'); // so the taskbar shows Mallet's icon, not Electron's
   app.whenReady().then(() => {
     Menu.setApplicationMenu(null);

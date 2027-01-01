@@ -28,14 +28,17 @@ import logo from './mallet.svg';
 import { Materials, Models, Thumb } from './browsers';
 import { ClaudeSign, ClaudeWindows } from '../mcp/ui';
 import { claudeFor } from '../mcp/host';
-import { FilePane, Files, MakeProject, NewFile, openAny, type ScriptFor } from './project';
+import { FilePane, Files, MakeProject, NewFile, newItems, openAny, type ScriptFor } from './project';
+import { type Kind, MakeFile } from './newfile';
+import { MakeMaterial } from './material';
+import { MakeModel } from './model';
 import { Tabs, tabsOf } from './tabs';
 import { Settings } from './settings';
 import { EditToolbar, partsOf } from './toolbar';
 import { isNote } from '../view/notes';
 import { HotspotEditor } from './hotspots';
 import { Publish } from './publish';
-import { sayUpdates, UpdateButton } from './updates';
+import { UpdateButton } from './updates';
 import { Bevel, MakeProp, Mirror, Reference, Tiles, Vary } from './craft';
 import { Compile, Duplicate, Games, GoTo, Hollow, Keys, Limits, Palette, Recover, Replace, Transform, Unsaved, Versions } from './dialogs';
 
@@ -59,7 +62,7 @@ export function App({ ed }: { ed: Editor }) {
 
   useEffect(() => {
     void ed.start().then(async () => {
-      setReady(true); for (const f of await window.api.startFiles()) await openAny(ed, f);
+      setReady(true); for (const f of await window.api.startFiles()) await openAny(ed, f, ui);
       const r = await window.api.recoveries();
       // Maps with unsaved work come back through the recovery list instead.
       if (ed.settings.game && ed.prefs.start === 'tabs' && !ed.path && !ed.doc.objects.size) for (const f of [...ed.settings.tabs ?? []]) if (!r.some((x) => x.path?.toLowerCase() === f.toLowerCase())) await ed.open(f);
@@ -67,13 +70,12 @@ export function App({ ed }: { ed: Editor }) {
       // A map the user opened Mallet with comes before the last one.
       else if (ed.prefs.start === 'last' && ed.settings.recent[0] && !ed.path && !ed.doc.objects.size) await ed.open(ed.settings.recent[0]);
     });
-    const a = window.api.onClose(() => ui.guard(() => window.api.closeNow())), b = window.api.onOpenFile((p) => void openAny(ed, p));
+    const a = window.api.onClose(() => ui.guard(() => window.api.closeNow())), b = window.api.onOpenFile((p) => void openAny(ed, p, ui));
     const inst = (e: Event) => { const u = (e as CustomEvent<number>).detail; void ed.openInstance(u); };
     window.addEventListener('open-instance', inst);
     const drop = (e: DragEvent) => e.preventDefault();
-    const put = (e: DragEvent) => { if (e.defaultPrevented) return; e.preventDefault(); const l = [...e.dataTransfer?.files ?? []]; if (l.length === 1 && /\.vmf$/i.test(l[0].name)) void ed.open(window.api.pathOf(l[0])); else if (l.length && !ed.project.info && l.every((f) => /\.nut$/i.test(f.name))) void (async () => { for (const f of l) await ed.project.openScript(window.api.pathOf(f)); })(); else if (l.length) void ed.project.add(l); };
+    const put = (e: DragEvent) => { if (e.defaultPrevented) return; e.preventDefault(); const l = [...e.dataTransfer?.files ?? []]; if (l.length === 1 && /\.(vmf|bsp|vmt|vtf|mdl|glb|fbx|obj|smd|pcf|vpk|qci?|wav|mp3|ogg|flac|m4a|txt|res|cfg|vdf|fgd|rad)$/i.test(l[0].name)) void openAny(ed, window.api.pathOf(l[0]), ui); else if (l.length && !ed.project.info && l.every((f) => /\.nut$/i.test(f.name))) void (async () => { for (const f of l) await ed.project.openScript(window.api.pathOf(f)); })(); else if (l.length) void ed.project.add(l); };
     window.addEventListener('dragover', drop); window.addEventListener('drop', put);
-    const fresh = sayUpdates(ed, ui);
     const c = window.api.onPaneClosed((n) => (n === 'graph' ? ed.showGraph(false) : ed.showProps(false)));
     const key = (e: KeyboardEvent, apart = false) => {
       if (live.current.dlg || e.isComposing) return;
@@ -100,7 +102,7 @@ export function App({ ed }: { ed: Editor }) {
       if (c) { e.preventDefault(); if (!c.off) c.run(); }
     };
     keyRef.current = key; window.addEventListener('keydown', key as (e: KeyboardEvent) => void);
-    return () => { a(); b(); c(); fresh(); window.removeEventListener('keydown', key as (e: KeyboardEvent) => void); window.removeEventListener('open-instance', inst); window.removeEventListener('dragover', drop); window.removeEventListener('drop', put); };
+    return () => { a(); b(); c(); window.removeEventListener('keydown', key as (e: KeyboardEvent) => void); window.removeEventListener('open-instance', inst); window.removeEventListener('dragover', drop); window.removeEventListener('drop', put); };
   }, []);
 
   const [sysDark, setSys] = useState(matchMedia('(prefers-color-scheme: dark)').matches);
@@ -126,9 +128,9 @@ export function App({ ed }: { ed: Editor }) {
   return <div className="app" style={ed.prefs.side ? { gridTemplateColumns: `72px minmax(0, 1fr) ${ed.prefs.side}px` } : undefined}>
     <header className="bar"><Logo /><nav aria-label="Menu">{Object.entries(cmds).map(([n, all]) => [n, all.filter((x) => !x?.quiet).filter((x, i, l) => x || (i > 0 && l[i - 1]))] as const).map(([n, l]) => <MenuButton key={n} className="menubtn" items={items(n, l)} open={menu === n} setOpen={(o) => setMenu(o ? n : null)} onHoverSwitch={() => menu && menu !== n && setMenu(n)}>{n}</MenuButton>)}</nav>
       <div className="title">{ed.parent && !file && <Button small icon={ArrowLeft} onClick={() => void ed.leaveInstance()}>{`Back to ${ed.parent.name.replace(/\.vmf$/i, '')}`}</Button>}</div>
-      <Button small icon={Search} title="Find any command, setting or entity (Ctrl+K)" onClick={() => setDlg({ id: 'palette' })}>Find</Button><UpdateButton ed={ed} ui={ui} /><CompileButton ed={ed} open={() => setDlg({ id: 'compile' })} /></header>
+      <Button small icon={Search} title="Find any command, setting or entity (Ctrl+K)" onClick={() => setDlg({ id: 'palette' })}>Find</Button><CompileButton ed={ed} open={() => setDlg({ id: 'compile' })} /></header>
     <Rail ed={ed} file={file} cmds={cmds} edit={() => setDlg({ id: 'toolbar' })} />
-    <main><Tabs ed={ed} ui={ui} add={[flat('new'), { name: 'New script…', off: !ed.project.info, run: () => setDlg({ id: 'newfile', arg: 'Script' }) }, flat('newproject'), flat('open')]} /><div className="front"><div className="mapside" inert={file}><Options ed={ed} ui={ui} /><Views ed={ed} ready={ready} />{ready && ed.prefs.tray.open && <Tray ed={ed} onSave={() => setDlg({ id: 'saveprefab' })} />}</div><FilePane ed={ed} />{ed.prefsTab.open && <Settings ed={ed} ui={ui} />}</div></main>
+    <main><Tabs ed={ed} ui={ui} add={[flat('new'), { name: 'New script…', off: !ed.project.info, run: () => setDlg({ id: 'newfile', arg: 'Script' }) }, { name: 'New material…', off: !ed.game, run: () => setDlg({ id: 'newmaterial' }) }, { name: 'New model…', off: !ed.game, run: () => setDlg({ id: 'newmodel' }) }, ...newItems(ed, ui), null, flat('newproject'), flat('open')]} /><div className="front"><div className="mapside" inert={file}><Options ed={ed} ui={ui} /><Views ed={ed} ready={ready} />{ready && ed.prefs.tray.open && <Tray ed={ed} onSave={() => setDlg({ id: 'saveprefab' })} />}</div><FilePane ed={ed} ui={ui} />{ed.prefsTab.open && <Settings ed={ed} ui={ui} />}</div></main>
     <aside className="side"><PanelEdge ed={ed} /><div className="tabs top" role="tablist">{([['files', 'Files'], ['outline', 'Outline'], ['links', 'Connections'], ['problems', errs ? `Problems ${errs > 99 ? '99+' : errs}` : 'Problems'], ['history', 'History']] as const).map(([k, n]) => <button key={k} role="tab" aria-selected={ed.prefs.panel === k} onClick={() => ed.set('panel', k)}>{n}</button>)}</div>
       <div className="panel" role="tabpanel">{ed.prefs.panel === 'files' ? <Files ed={ed} ui={ui} /> : ed.prefs.panel === 'links' ? <Connections ed={ed} /> : ed.prefs.panel === 'outline' ? <Outline ed={ed} /> : ed.prefs.panel === 'problems' ? <Problems ed={ed} /> : <History ed={ed} />}</div></aside>
     <Status ed={ed} ui={ui} />
@@ -145,6 +147,7 @@ export function App({ ed }: { ed: Editor }) {
     {dlg?.id === 'hotspots' && <HotspotEditor ed={ed} name={dlg.arg as string} onClose={close} />}
     {dlg?.id === 'project' && <MakeProject ed={ed} fresh={dlg.arg === 'new'} onClose={close} />}
     {dlg?.id === 'newfile' && <NewFile ed={ed} kind={dlg.arg as 'Script' | 'Map' | ScriptFor} onClose={close} />}
+    {dlg?.id === 'makefile' && <MakeFile ed={ed} {...(dlg.arg as { kind: Kind; file?: string })} onClose={close} />}{dlg?.id === 'newmaterial' && <MakeMaterial ed={ed} onClose={close} />}{dlg?.id === 'newmodel' && <MakeModel ed={ed} ui={ui} file={dlg.arg as string | undefined} onClose={close} />}
     {dlg?.id === 'toolbar' && <EditToolbar ed={ed} parts={partsOf(cmds, toolKeys(ed), ed)} onClose={close} />}
     {dlg?.id === 'look' && <Look ed={ed} onClose={close} />}
     {dlg?.id === 'limits' && <Limits ed={ed} onClose={close} />}
@@ -175,7 +178,7 @@ function Options({ ed, ui }: { ed: Editor; ui: Ui }) {
   return <div className="options" onWheel={(e) => { if (!e.deltaX && !e.shiftKey) e.currentTarget.scrollLeft += e.deltaY; }}>
     {t === 'select' && <><Segment<Mode> label="Handles" value={h.fixed && h.mode !== 'rotate' && !(h.mode === 'resize' && h.scales) ? 'move' : h.mode} off={h.fixed ? { ...(h.scales ? {} : { resize: 'The game cannot resize this. Brushes and props with a Model Scale can be resized.' }), skew: 'Only brushes can be skewed.' } : undefined} options={[['move', 'Move'], ['resize', 'Resize'], ['rotate', 'Rotate'], ['skew', 'Skew']]} onChange={(m) => { h.back = null; h.mode = m; ed.redraw(); ed.notify(); }} />
       {h.mode === 'rotate' && ed.doc.selection.size > 0 && <><label className="opt around" title={'The point the selection turns around.\nIt can also be dragged in any view.'}><span>Turn around</span><Select value={h.around} options={[...h.arounds.map((k) => [k, k === 'origin' ? 'Origin' : 'Middle'] as [string, string]), ...(h.around === 'point' ? [['point', 'Picked point'] as [string, string]] : [])]} onChange={(k) => { if (k !== 'point') h.turnAround(k as 'origin' | 'middle'); }} /></label><IconButton icon={Crosshair} label="Pick the point to turn around" aria-pressed={!!h.placing} onClick={() => h.place(!h.placing)} /></>}
-      <Toggle on={p.lock} tip="Textures stay in place on a brush while it moves or turns." onClick={() => ed.set('lock', !p.lock)}>Texture lock</Toggle>
+      <Toggle on={p.lock} disabled={ed.doc.selection.size > 0 && !ed.doc.selectedSolids().length} tip="Textures stay in place on a brush while it moves or turns." onClick={() => ed.set('lock', !p.lock)}>Texture lock</Toggle>
       {h.mode === 'resize' && h.scales ? <Toggle on={p.keepShape || !h.bends} disabled={!h.bends} tip={h.bends ? 'Props grow evenly. Turn this off to stretch a prop in one direction.' : 'Only a single prop without moving parts can be stretched in one direction.'} onClick={() => ed.set('keepShape', !p.keepShape)}>Keep shape</Toggle> : h.mode === 'resize' && <Toggle on={p.scaleLock} disabled={h.fixed} tip="Textures stretch with a brush when you resize it." onClick={() => ed.set('scaleLock', !p.scaleLock)}>Stretch textures</Toggle>}{h.owned && <Toggle on={p.local} tip="The arrows and rings in the 3D view follow the way this entity faces." onClick={() => ed.set('local', !p.local)}>Own axes</Toggle>}<LineUp ed={ed} /></>}
     {t === 'camera' && <><span className="opt">{`Camera ${ed.cam + 1} of ${ed.cameras().length}`}</span><Button title={'Keeps this camera and makes another from the same place.\nShift drag in a flat view does the same.'} onClick={() => { const c = ed.cameras()[ed.cam]; ed.addCamera({ ...c }); ed.notify(); }}>Add</Button><Button title="PgDn" disabled={ed.cameras().length < 2} onClick={() => { ed.useCamera((ed.cam + 1) % ed.cameras().length); ed.notify(); }}>Next</Button><Button kind="danger" disabled={ed.cameras().length < 2} onClick={() => { ed.dropCamera(); ed.notify(); }}>Remove</Button></>}
     {t === 'brush' && <><Select aria-label="Shape" value={p.shape} options={SHAPES.map((s) => [s.id, s.name])} onChange={(v) => ed.set('shape', v as typeof p.shape)} />
@@ -188,7 +191,7 @@ function Options({ ed, ui }: { ed: Editor; ui: Ui }) {
     {t === 'entity' && <><label className="opt" title={'Which way it faces when placed.\nR turns it 45 degrees.'}>Turn<Num value={p.place.yaw} step={15} onCommit={(v) => ed.set('place', { ...p.place, yaw: ((v % 360) + 360) % 360 })} /></label>
       <Placing ed={ed} random /></>}
     {t === 'prefab' && <><span className="opt">{ed.tools.prefab.name.split('/').pop()}</span><label className="opt" title={'Which way it faces when placed.\nR turns it 90 degrees.'}>Turn<Num value={ed.tools.prefab.turn} step={15} onCommit={(v) => { ed.tools.prefab.turn = ((v % 360) + 360) % 360; ed.redraw(); ed.notify(); }} /></label><Placing ed={ed} /></>}
-    {t === 'measure' && <span className="opt" role="status">{ed.tools.measure.text}</span>}
+    {t === 'measure' && <MeasureOptions ed={ed} />}{t === 'note' && <NoteOptions ed={ed} />}
     {t === 'face' && <><Segment<FaceTool['mode']> label="What the Texture tool does" value={ed.tools.face.mode} options={[['push', 'Push'], ['slide', 'Slide'], ['scale', 'Scale'], ['turn', 'Turn'], ['auto', 'Auto']]} tips={{ auto: 'Click or drag over walls to cover them with a mix of textures.' }} onChange={(v) => ed.tools.face.setMode(v)} />
       {ed.tools.face.mode === 'auto' ? <><Button title="Choose which textures to mix. Plain ones are used more than busy ones, and names with floor, wall or ceiling go where they say." onClick={() => ui.open({ id: 'materials', arg: { value: '', many: p.mix.set, onMany: (l: string[]) => ed.set('mix', { ...p.mix, set: l }) } })}>{p.mix.set.length ? `${p.mix.set.length} textures` : 'Choose textures'}</Button>
       <Toggle on={p.mix.cut} tip="Cuts the wall where textures meet, so it can have many of them. When off, every brush face gets one texture." onClick={() => ed.set('mix', { ...p.mix, cut: !p.mix.cut })}>Cut wall</Toggle><Button disabled={!ed.tools.face.auto.again} title="Mixes the last wall again." onClick={() => ed.tools.face.auto.shuffle()}>Shuffle</Button></> : <>
@@ -253,9 +256,21 @@ function BarrierOptions({ ed }: { ed: Editor }) {
     <Toggle on={o.flat} tip="Lays the field flat instead of standing it up. Press R to switch." onClick={() => set({ flat: !o.flat })}>Flat</Toggle></>;
 }
 /** How a thing is bent. */
+const PICK = 'Select a wall, ramp or hallway first.';
+/** How far apart two places are. */
+function MeasureOptions({ ed }: { ed: Editor }) {
+  const m = ed.tools.measure, has = !!m.text;
+  return <><Button disabled={!has} title="Copies the length, so it can be pasted into a setting." onClick={() => { void window.api.copy(String(m.length)); ed.say('Copied the length.'); }}>Copy length</Button><Button disabled={!has} title="Esc" onClick={() => { m.from = m.to = null; ed.redraw(); ed.notify(); }}>Clear</Button><span className="opt" role="status">{m.text}</span></>;
+}
+/** Goes through the notes of the map. */
+function NoteOptions({ ed }: { ed: Editor }) {
+  const d = ed.doc, l = [...d.entities()].filter((e) => isNote(e) && ed.isVisible(e.uid)), at = l.findIndex((e) => d.selection.has(e.uid)), go = (by: number) => { const e = l[at < 0 ? (by > 0 ? 0 : l.length - 1) : (at + by + l.length) % l.length]; d.select([e.uid]); ed.frameSelection(); ed.notify(); };
+  return <><span className="opt">{!l.length ? 'No notes' : at >= 0 ? `Note ${at + 1} of ${l.length}` : l.length === 1 ? '1 note' : `${l.length} notes`}</span><Button disabled={!l.length} title="Goes to the note before this one." onClick={() => go(-1)}>Previous</Button><Button disabled={!l.length} title="Goes to the note after this one." onClick={() => go(1)}>Next</Button><Button disabled={at < 0} title="Opens the selected note to change what it says." onClick={() => { ed.showProps(true); window.api.showPane('props', true, true); }}>Edit</Button>
+    <Button kind="danger" disabled={at < 0} title="Undo brings it back." onClick={() => d.edit('Delete note', (t) => { t.remove(l[at].uid); t.sel = new Set(); })}>Remove</Button><Toggle on={ed.prefs.showNotes} tip="Shows the notes in the views." onClick={() => ed.set('showNotes', !ed.prefs.showNotes)}>Show notes</Toggle></>;
+}
 function CurveOptions({ ed }: { ed: Editor }) {
-  const t = ed.tools.curve, o = ed.prefs.bend, set = (x: Partial<typeof o>) => { ed.set('bend', { ...o, ...x }); t.update(); ed.redraw(); }, f = t.source; if (!f) return null;
-  return <><Segment label="Long side" value={String(f.axis) as '0'} options={[['0', 'X'], ['1', 'Y'], ['2', 'Z']]} tips={{ 0: 'Bends it along X.', 1: 'Bends it along Y.', 2: 'Bends it along Z.' }} onChange={(v) => t.setAxis(+v)} />
+  const t = ed.tools.curve, o = ed.prefs.bend, set = (x: Partial<typeof o>) => { ed.set('bend', { ...o, ...x }); t.update(); ed.redraw(); }, f = t.source, off = !f;
+  return <><Segment label="Long side" value={String(f?.axis ?? '') as '0'} off={off ? { 0: PICK, 1: PICK, 2: PICK } : undefined} options={[['0', 'X'], ['1', 'Y'], ['2', 'Z']]} tips={{ 0: 'Bends it along X.', 1: 'Bends it along Y.', 2: 'Bends it along Z.' }} onChange={(v) => t.setAxis(+v)} />
     <label className="opt" title="How many pieces the curve is made of. Leave it empty to get more pieces where it turns more.">Pieces<Num aria-label="Pieces" value={o.pieces || null} min={1} max={96} onClear={() => set({ pieces: 0 })} onCommit={(v) => set({ pieces: Math.round(v) })} /></label>
     <Toggle on={o.repeat} tip="Repeats it along the curve in its own length. When off, one is stretched over the whole curve." onClick={() => set({ repeat: !o.repeat })}>Repeat</Toggle><Toggle on={o.upright} tip="Walls stay straight up where the curve climbs. Turn it off to tilt it with the curve, as for pipes and loops." onClick={() => set({ upright: !o.upright })}>Keep upright</Toggle>
     <Button kind="primary" disabled={!t.ready} title="Enter" onClick={() => t.make()}>Bend</Button></>;
@@ -274,9 +289,8 @@ function SprinkleOptions({ ed }: { ed: Editor }) {
 }
 function VertexOptions({ ed }: { ed: Editor }) {
   const v = ed.tools.vertex, l = v.picked, at = (i: number) => (l.length && l.every((p) => Math.abs(p[i] - l[0][i]) < 0.01) ? l[0][i] : null), done = () => { ed.redraw(); ed.notify(); };
-  if (!ed.doc.selectedSolids().length) return null;
   return <><Segment<typeof v.grabs> label="What can be grabbed" value={v.grabs} options={[['all', 'All'], ['corner', 'Corners'], ['edge', 'Edges'], ['face', 'Faces']]} onChange={(g) => { v.grabs = g; done(); }} />
-    {(['X', 'Y', 'Z'] as const).map((n, i) => <label key={n} className="opt coord">{n}<Num placeholder="Mixed" aria-label={`${n} of the picked corners`} disabled={!l.length} value={at(i)} onCommit={(x) => { v.remap('Move corners', (p) => p.map((q, k) => (k === i ? x : q)) as typeof p); done(); }} /></label>)}
+    {(['X', 'Y', 'Z'] as const).map((n, i) => <label key={n} className="opt coord">{n}<Num placeholder={l.length ? 'Mixed' : undefined} aria-label={`${n} of the picked corners`} disabled={!l.length} value={at(i)} onCommit={(x) => { v.remap('Move corners', (p) => p.map((q, k) => (k === i ? x : q)) as typeof p); done(); }} /></label>)}
     <Button disabled={!l.length} title="Moves each picked corner to the nearest grid point." onClick={() => { const g = ed.prefs.grid; v.remap('Snap corners', (p) => p.map((q) => Math.round(q / g) * g) as typeof p); done(); }}>Snap to grid</Button>
     <label className="opt" title={'Spreads the picked corners from their middle.\nAlt+E'}>Scale %<Num id="v-scale" disabled={l.length < 2} value={100} min={1} onCommit={(x) => { v.scale(x / 100); done(); }} /></label>
     <Button title={'Adds an edge between two picked edges of one face. Pull it outward to fold the face.\nCtrl+F'} disabled={l.length < 3} onClick={() => v.split()}>Split</Button></>;
@@ -331,7 +345,7 @@ function Views({ ed, ready }: { ed: Editor; ready: boolean }) {
 }
 /** Starts a compile, and shows how far it is while it runs. */
 function CompileButton({ ed, open }: { ed: Editor; open(): void }) {
-  const r = ed.compiling; useSyncExternalStore(r.subscribe, r.now); useEffect(() => { r.open = open; }); useEffect(() => r.listen(), []); useEffect(() => ed.publishing.listen(), []);
+  const r = ed.compiling; useSyncExternalStore(r.subscribe, r.now); useEffect(() => { r.open = open; }); useEffect(() => r.listen(), []); useEffect(() => ed.publishing.listen(), []); useEffect(() => ed.playtest.listen(), []);
   return r.running ? <Button small className="going" style={{ '--part': `${Math.round(r.part * 100)}%` } as React.CSSProperties} title={r.stage} onClick={open}>{`Compiling ${Math.round(r.part * 100)}%`}</Button> : <Button kind="primary" icon={Play} small disabled={!ed.game} title={`Compile ${ed.fileName}`} onClick={open}>Compile</Button>;
 }
 /** Drag to resize the side panel. Double click puts it back. */
@@ -350,7 +364,7 @@ function Status({ ed, ui }: { ed: Editor; ui: Ui }) {
   const one = n === 1 ? d.objects.get([...d.selection][0]) : null, name = one && one.kind === 'entity' && keyOf(one, 'targetname'), what = !one ? null : one.kind === 'solid' ? `Brush with ${one.sides.length} faces` : isNote(one) ? 'Note' : name ? `${name} (${classOf(one)})` : classOf(one);
   const at = n && s ? (() => { const b = ed.bounds(d.selection); return b.min.map((v, i) => Math.round((v + b.max[i]) / 2 * 10) / 10).join(' '); })() : '';
   const away = new Set([...ed.hidden, ...ed.buried()]).size, hint = ed.away ? null : hintFor(ed);
-  return <footer className="status"><button type="button" aria-pressed={ed.prefs.tray.open} title={`${ed.prefs.tray.open ? 'Hide' : 'Show'} the prefabs (Ctrl+Shift+D)`} onClick={() => ed.set('tray', { ...ed.prefs.tray, open: !ed.prefs.tray.open })}>Prefabs</button><span className={hint?.bad ? 'grow say bad' : 'grow say'}>{hint ? hint.text : n ? (what ?? `${n.toLocaleString()} objects selected`) : d.objects.size === 1 ? '1 object' : `${d.objects.size.toLocaleString()} objects`}</span><Relight ed={ed} /><span className="pos">{ed.moving ? `Camera speed ${Math.round(ed.prefs.speed)}` : pos}</span>{(p?.vp ?? ed.active).flat && <span className="pos zoom">{`Zoom ${Number(((p?.vp ?? ed.active).zoom * 100).toPrecision(3))}%`}</span>}{s && <><span title="Size">{`${s[0]} x ${s[1]} x ${s[2]}`}</span><span title="Center">{`at ${at}`}</span></>}{away > 0 && <button type="button" onClick={() => ed.showAll()}>{`Show ${away.toLocaleString()} hidden`}</button>}{most && <button type="button" className={`gauge ${full > 1 ? 'bad' : full >= 0.9 ? 'warn' : ''}`} title={`${most.name}: ${most.used.toLocaleString()} of ${most.max.toLocaleString()}. Click to see all limits.`} onClick={() => ui.open({ id: 'limits' })}><span>Limits</span><span className="meter"><i style={{ width: `${Math.min(100, full * 100)}%` }} /></span><span>{`${Math.round(full * 100)}%`}</span></button>}<ClaudeSign ed={ed} /></footer>;
+  return <footer className="status"><button type="button" aria-pressed={ed.prefs.tray.open} title={`${ed.prefs.tray.open ? 'Hide' : 'Show'} the prefabs (Ctrl+Shift+D)`} onClick={() => ed.set('tray', { ...ed.prefs.tray, open: !ed.prefs.tray.open })}>Prefabs</button><span className={hint?.bad ? 'grow say bad' : 'grow say'}>{hint ? hint.text : n ? (what ?? `${n.toLocaleString()} objects selected`) : d.objects.size === 1 ? '1 object' : `${d.objects.size.toLocaleString()} objects`}</span><Relight ed={ed} /><span className="pos">{ed.moving ? `Camera speed ${Math.round(ed.prefs.speed)}` : pos}</span>{(p?.vp ?? ed.active).flat && <span className="pos zoom">{`Zoom ${Number(((p?.vp ?? ed.active).zoom * 100).toPrecision(3))}%`}</span>}{s && <><span title="Size">{`${s[0]} x ${s[1]} x ${s[2]}`}</span><span title="Center">{`at ${at}`}</span></>}{away > 0 && <button type="button" onClick={() => ed.showAll()}>{`Show ${away.toLocaleString()} hidden`}</button>}{most && <button type="button" className={`gauge ${full > 1 ? 'bad' : full >= 0.9 ? 'warn' : ''}`} title={`${most.name}: ${most.used.toLocaleString()} of ${most.max.toLocaleString()}. Click to see all limits.`} onClick={() => ui.open({ id: 'limits' })}><span>Limits</span><span className="meter"><i style={{ width: `${Math.min(100, full * 100)}%` }} /></span><span>{`${Math.round(full * 100)}%`}</span></button>}<ClaudeSign ed={ed} /><UpdateButton ed={ed} ui={ui} /></footer>;
 }
 
 /** Later light arrives by itself, so it only gets a few words in the bar at the bottom. */

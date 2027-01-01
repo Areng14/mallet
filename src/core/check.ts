@@ -87,7 +87,7 @@ export function findProblems(d: Doc, env: CheckEnv): Problem[] {
       const hit = names.get(t);
       if (!hit) { out.push({ level: 'warning', text: `${label}: ${o.name} fires ${o.input} at "${o.target}", which does not exist.`, uids: [e.uid] }); continue; }
       const known = hit.map(cls).filter((x): x is EntClass => !!x);
-      const any = /^(kill|killhierarchy|addoutput|fireuser[1-4]|use|setparent\w*|clearparent|runscript\w*|callscriptfunction|playscript\w*|disabledraw|enabledraw|skin|color|alpha)$/i;
+      const any = /^(kill|killhierarchy|addoutput|fireuser[1-4]|use|setparent\w*|clearparent|runscript\w*|callscriptfunction|playscript\w*|disabledraw|enabledraw|skin|color|alpha|onproxyrelay\d*)$/i;
       if (known.length === hit.length && known.length && !any.test(o.input) && !known.some((k) => k.inputs.some((i) => i.name.toLowerCase() === o.input.toLowerCase())))
         out.push({ level: 'warning', text: `${label}: ${o.target} has no input named ${o.input || '(empty)'}.`, uids: [e.uid] });
     }

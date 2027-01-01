@@ -3,6 +3,7 @@ import { add, cross, dot, len, sub, type Vec3 } from '../core/math';
 import { aimBeams, packBeams, type Picture, renameLights } from './beam';
 import { coarsen } from './coarse';
 import { alone, breath, type Crew, pieces } from './crew';
+import type { Style } from '../core/expert';
 import { withHalos } from './halo';
 import { asBits, NONE, Blocks, Gpu, Stopped } from './gpu';
 import { lattice, latticeSet } from './lattice';
@@ -25,7 +26,7 @@ export interface LightInput { model?: SceneOptions['model']; mask?: SceneOptions
 export type Look = 'valve' | 'mallet';
 /** Whether light should look better than vrad's instead of the same. */
 export const richer = (o: { quality?: string; look?: Look }) => (o.look ? o.look === 'mallet' : o.quality === 'best');
-export interface LightOptions { /** `full` matches vrad. `best` adds soft shadows, light off props and many more rays. */ quality?: 'fast' | 'full' | 'best'; /** `valve` looks like vrad's light. `mallet` looks better: soft shadows, light through grates and glass, light off props, and truer light on what moves. Without a choice, `best` has the second and the others the first. */ look?: Look; /** The most times light may bounce between surfaces: 100 by default, and it stops sooner once little is left. */ bounces?: number; /** Portal 2 maps hold two sets of light and get both by default. Community Edition only has HDR. */ ranges?: Range[]; /** Bakes light into the vertices of static props, as vrad's -StaticPropLighting does. On by default. */ props?: boolean; /** Keeps the black vrad leaves where luxels lie inside walls or off the face, for comparing like with like. */ asVrad?: boolean; /** Options typed for this step. */ extras?: Extras; signal?: AbortSignal }
+export interface LightOptions { /** `full` matches vrad. `best` adds soft shadows, light off props and many more rays. */ quality?: 'fast' | 'full' | 'best'; /** `valve` looks like vrad's light. `mallet` looks better: soft shadows, light through grates and glass, light off props, and truer light on what moves. Without a choice, `best` has the second and the others the first. */ look?: Look; /** How strong each part of Mallet's look is. */ style?: Style; /** The most times light may bounce between surfaces: 100 by default, and it stops sooner once little is left. */ bounces?: number; /** Portal 2 maps hold two sets of light and get both by default. Community Edition only has HDR. */ ranges?: Range[]; /** Bakes light into the vertices of static props, as vrad's -StaticPropLighting does. On by default. */ props?: boolean; /** Keeps the black vrad leaves where luxels lie inside walls or off the face, for comparing like with like. */ asVrad?: boolean; /** Options typed for this step. */ extras?: Extras; signal?: AbortSignal }
 export interface LightReport { card: string; ms: number; gpuMs: number; faces: number; luxels: number; lights: number; triangles: number; rays: number; bounces: number; buried: number; /** Static props with baked light, their vertices, and places in the air. */ props: number; vertices: number; ambient: number; warnings: string[]; /** What vrad would have lit and this did not. */ missing: string[]; /** Glows and light shafts put on lamps. */ glows?: number; shafts?: number; /** Whether the look's own colours were put over the picture. */ graded?: boolean; steps: { name: string; ms: number }[] }
 export type Progress = (step: string, part: number) => void;
 export { Stopped };
@@ -72,7 +73,7 @@ export async function light(file: Uint8Array, input: LightInput = {}, o: LightOp
       if (i === ranges.length - 1) { report.missing = missingFrom(b, x.rest.noData, !!x.rest.plants); b = writeOnce(b, s, rad, files, ranges, at); }
     }
     report.card = gpu.name; report.gpuMs = Math.round(gpu.busy); report.ms = Math.round(performance.now() - t);
-    b = renameLights(b); if (halo && richer(o)) { const h = withHalos(b, halo); b = h.bsp; report.glows = h.glows; report.shafts = h.shafts; report.graded = h.graded; }
+    b = renameLights(b); if (halo && richer(o)) { const h = withHalos(b, halo, o.style); b = h.bsp; report.glows = h.glows; report.shafts = h.shafts; report.graded = h.graded; }
     return { bsp: writeBSP(b), report };
   } finally { gpu.close(); }
 }

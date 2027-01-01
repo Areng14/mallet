@@ -25,6 +25,7 @@ export class MeasureTool implements Tool {
   move(p: Pointer, held: boolean) { this.at = this.spot(p); if (held && this.held && this.at) this.to = this.at; }
   up() { this.held = false; if (this.from && this.to && dist(this.from, this.to) < 0.01) this.from = this.to = null; }
   key(e: KeyboardEvent) { if (e.key !== 'Escape') return false; if (this.from) this.from = this.to = null; else this.ed.setTool('select'); return true; }
+  get length() { return this.from && this.to ? Math.round(dist(this.from, this.to) * 100) / 100 : 0; }
   get text(): string { if (!this.from || !this.to) return ''; const d = sub(this.to, this.from).map((x) => Math.round(Math.abs(x) * 100) / 100); return `Length ${Math.round(dist(this.from, this.to) * 100) / 100}, X ${d[0]}, Y ${d[1]}, Z ${d[2]}`; }
   draw(c: CanvasRenderingContext2D, v: Viewport) {
     const dot = (q: Vec3) => { const s = v.project(q); if (!s) return; c.fillStyle = ACCENT; c.beginPath(); c.arc(s[0], s[1], 4, 0, 7); c.fill(); };

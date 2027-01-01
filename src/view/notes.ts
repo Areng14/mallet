@@ -7,7 +7,7 @@ import { ACCENT, handle } from './tools';
 import { rayPlane, type Viewport } from './viewport';
 
 // A note is an info_null, which the game removes right away, with its text where Hammer keeps comments. That part of a map is never compiled.
-const MARK = 'mallet_note';
+export const MARK = 'mallet_note';
 export const isNote = (o: Obj): o is Entity => o.kind === 'entity' && /^info_null$/i.test(classOf(o)) && o.ed.extra.some((k) => k.key === MARK);
 export const noteOf = (e: Entity) => e.ed.extra.find((k) => k.key === 'comments')?.value ?? '';
 export const withNote = (e: Entity, text: string): Entity => { const v = text.replace(/\s+/g, ' ').trim().replace(/"/g, "'"); return { ...e, ed: { ...e.ed, extra: [...e.ed.extra.filter((k) => k.key !== 'comments'), ...(v ? [{ key: 'comments', value: v }] : [])] } }; };

@@ -14,8 +14,17 @@ export const lookFor = (light: string): Look => (light === 'full' || light === '
 export const LIGHTS: [string, string][] = [['fast', 'Fast'], ['full valve', 'Full Valve'], ['full mallet', 'Full Mallet'], ['best valve', 'Ultra Valve'], ['best mallet', 'Ultra Mallet']];
 export const lightOf = (light: string, look?: Look) => (light === 'full' || light === 'best' ? `${light} ${look ?? lookFor(light)}` : light);
 export const pickLight = (v: string): { light: string; look?: Look } => { const [light, look] = v.split(' '); return look ? { light, look: look as Look } : { light }; };
+/** How strong each part of Mallet's look is, in percent of how it comes. */
+export interface Style { /** Walls and glass that reflect the room. */ shine: number; /** The glow on lamps, and the shafts under spotlights. */ glow: number; contrast: number; /** Stronger colours, with cool shadows and warm light. */ color: number }
+export const STYLE: Style = { shine: 100, glow: 100, contrast: 100, color: 100 };
+/** The most each can be. */
+export const STYLE_MAX = 200;
+/** A whole style, whatever was saved of it. */
+export const styleOf = (s?: Partial<Style>): Style => Object.fromEntries(Object.entries(STYLE).map(([k, usual]) => { const v = s?.[k as keyof Style]; return [k, typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(STYLE_MAX, Math.round(v))) : usual]; })) as unknown as Style;
+/** A style to hand on, or nothing when it is the usual one. */
+export const ownStyle = (s?: Partial<Style>): Style | undefined => { const o = styleOf(s); return Object.values(o).every((v) => v === 100) ? undefined : o; };
 export interface CompilePrefs {
-  vis: string; light: string; /** Light like Valve's or Mallet's better one, for Full and Ultra. Mallet's by default. */ look?: Look; hdr: boolean; run: boolean; here?: boolean; /** Only the area chosen in the map. */ part?: boolean; onlyEnts: boolean;
+  vis: string; light: string; /** Light like Valve's or Mallet's better one, for Full and Ultra. Mallet's by default. */ look?: Look; /** What the user changed about Mallet's look. */ style?: Partial<Style>; hdr: boolean; run: boolean; here?: boolean; /** Play it as a playtest. */ notes?: boolean; /** Only the area chosen in the map. */ part?: boolean; onlyEnts: boolean;
   addons?: boolean; mvis?: boolean; mopt?: boolean; mrad?: boolean; mseal?: boolean; mbsp?: boolean; pack?: boolean;
   /** Show every step's own settings, and use them. */ advanced?: boolean;
   /** Extra options typed for each step. */ more?: Partial<Record<Tool, string>>;
@@ -43,7 +52,7 @@ export function moveStep(c: Pick<CompilePrefs, 'own' | 'gone'>, id: string, by: 
 
 const filled = (o: Partial<Record<Tool, string>> | undefined) => Object.fromEntries(Object.entries(o ?? {}).filter(([k, v]) => v || (k === 'game' && v !== undefined)).sort());
 /** Everything a preset keeps. Where to start and which area belong to the map instead. */
-export const setupOf = (c: CompilePrefs): Setup => ({ vis: c.vis, light: c.light, look: c.look ?? 'mallet', hdr: c.hdr, run: c.run, onlyEnts: c.onlyEnts, addons: c.addons !== false, mbsp: c.mbsp !== false, mvis: c.mvis !== false, mopt: c.mopt !== false, mrad: c.mrad !== false, mseal: c.mseal !== false, pack: c.pack, more: filled(c.more), tools: filled(c.tools), own: c.own ?? [], gone: [...(c.gone ?? [])].sort() });
+export const setupOf = (c: CompilePrefs): Setup => ({ vis: c.vis, light: c.light, look: c.look ?? 'mallet', style: styleOf(c.style), hdr: c.hdr, run: c.run, onlyEnts: c.onlyEnts, addons: c.addons !== false, mbsp: c.mbsp !== false, mvis: c.mvis !== false, mopt: c.mopt !== false, mrad: c.mrad !== false, mseal: c.mseal !== false, pack: c.pack, more: filled(c.more), tools: filled(c.tools), own: c.own ?? [], gone: [...(c.gone ?? [])].sort() });
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 export const isPreset = (c: CompilePrefs, p: Preset) => same(setupOf(c), setupOf(p.set as CompilePrefs));
 

@@ -21,7 +21,7 @@ import { cutHole, evenBox } from '../core/craft';
 import { boxesMeet, boxMeets, inBox, meet, wired, within } from '../core/pick';
 import { parseVec } from '../core/math';
 
-export type DialogId = 'effects' | 'prop' | 'reference' | 'bevel' | 'tiles' | 'mirror' | 'vary' | 'toolbar' | 'hotspots' | 'saveprefab' | 'aim' | 'transform' | 'open' | 'materials' | 'models' | 'compile' | 'publish' | 'games' | 'palette' | 'duplicate' | 'hollow' | 'replace' | 'keys' | 'goto' | 'recover' | 'unsaved' | 'limits' | 'versions' | 'sounds' | 'project' | 'newfile' | 'look';
+export type DialogId = 'makefile' | 'newmaterial' | 'newmodel' | 'effects' | 'prop' | 'reference' | 'bevel' | 'tiles' | 'mirror' | 'vary' | 'toolbar' | 'hotspots' | 'saveprefab' | 'aim' | 'transform' | 'open' | 'materials' | 'models' | 'compile' | 'publish' | 'games' | 'palette' | 'duplicate' | 'hollow' | 'replace' | 'keys' | 'goto' | 'recover' | 'unsaved' | 'limits' | 'versions' | 'sounds' | 'project' | 'newfile' | 'look';
 export interface DialogState { id: DialogId; arg?: unknown }
 export interface Cmd { id: string; name: string; /** Other words people search for. */ find?: string; keys?: string; /** Other keys that do the same. */ also?: string[]; /** Works by key and search, but stays out of the menu because a control on screen does it. */ quiet?: boolean; run(): void; off?: boolean; on?: boolean; danger?: boolean; /** What it does, for names that do not say it all. */ tip?: string }
 export interface Ui { open(d: DialogState): void; /** Asks about every map that is not saved, then goes on. */ guard(then: () => void): void; /** Closes a map, asking first when it is not saved. */ close(s: Sheet): void }
@@ -250,7 +250,7 @@ export function commands(ed: Editor, ui: Ui) {
     File: [
       c('new', ed.project.info ? 'New map…' : 'New map', () => { if (ed.project.info) ui.open({ id: 'newfile', arg: 'Map' }); else void ed.newMap(); }, { keys: 'Ctrl+N' }),
       c('newproject', 'New project…', () => ui.open({ id: 'project', arg: 'new' }), { off: !ed.game, find: 'create make folder scripts' }),
-      c('open', 'Open…', () => void window.api.pickOpen().then((p) => { if (p) void openAny(ed, p); }), { keys: 'Ctrl+O' }),
+      c('open', 'Open…', () => void window.api.pickOpen().then((p) => { if (p) void openAny(ed, p, ui); }), { keys: 'Ctrl+O', find: 'bsp decompile compiled map' }),
       null,
       c('save', 'Save', () => { if (ed.project.at === null || ed.prefsTab.front) void ed.save(); else void ed.project.flush().then(() => ed.say('Saved.')); }, { keys: 'Ctrl+S' }),
       c('saveas', 'Save as…', () => void ed.save(true), { keys: 'Ctrl+Shift+S' }),
@@ -394,8 +394,13 @@ export function commands(ed: Editor, ui: Ui) {
     Map: [
       c('playhere', 'Play from here', () => { ed.set('compile', { ...ed.prefs.compile, run: true, here: true }); ui.open({ id: 'compile' }); }, { keys: 'Shift+F9' }),
       c('compile', 'Compile…', () => ui.open({ id: 'compile' }), { keys: 'F9' }),
+      c('playtest', 'Playtest', () => void (async () => {
+        const last = ed.path && !ed.doc.dirty ? await window.api.compiledMap(ed.path) : null; if (!last || last.old) { ed.set('compile', { ...ed.prefs.compile, run: true, notes: true }); ui.open({ id: 'compile' }); return; }
+        ed.say('Starting the game…'); await window.api.playtest(ed.path!).catch((e: Error) => ed.say(e.message, true));
+      })(), { off: !!ed.playtest.map || !ed.game || !/[\\/]portal2$/i.test(ed.game.dir), find: 'play game notes test feedback walk record' }),
       c('publish', 'Publish to Workshop…', () => ui.open({ id: 'publish' }), { off: !ed.path || !ed.game || !/[\\/]portal2$/i.test(ed.game.dir), find: 'steam upload share update tags' }),
       c('leak', ed.leak ? 'Hide leak line' : 'Show last leak line', () => { if (ed.leak) ed.setLeak(undefined); else void ed.showLeak(); }, { off: !ed.leak && !ed.path }),
+      c('walk', 'Walked path', () => void ed.playtest.toggle(), { on: ed.playtest.shown, off: !ed.path, find: 'playtest player line' }),
       c('portals', 'Visibility portals', () => void ed.showPortals(), { on: ed.portals, off: !ed.path, find: 'portal file prt vvis leaves' }),
       null,
       c('limits', 'Limits', () => ui.open({ id: 'limits' }), { find: 'budget max brushes entities count statistics' }),
@@ -447,7 +452,7 @@ export function applyCurrent(ed: Editor) {
   const l = ed.doc.selectedSolids(); if (!l.length) { ed.say('Select some brushes first.', true); return; }
   ed.doc.edit('Apply texture', (t) => { for (const s of l) t.set({ ...s, sides: s.sides.map((x) => ({ ...x, material: m })) }); }); ed.useMaterial(m);
 }
-function placeModel(ed: Editor, model: string) { if (!/^prop_/i.test(ed.prefs.entClass)) ed.set('entClass', 'prop_static'); ed.setTool('entity'); ed.tools.entity.model = model; ed.say('Click where it should go.'); }
+export function placeModel(ed: Editor, model: string) { if (!/^prop_/i.test(ed.prefs.entClass)) ed.set('entClass', 'prop_static'); ed.setTool('entity'); ed.tools.entity.model = model; ed.say('Click where it should go.'); }
 
 export function comboOf(e: KeyboardEvent): string {
   const k = e.code.startsWith('Key') ? e.code.slice(3) : e.code === 'BracketLeft' ? '[' : e.code === 'BracketRight' ? ']' : e.key.length === 1 ? e.key.toUpperCase() : e.key;

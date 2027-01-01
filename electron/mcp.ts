@@ -17,7 +17,7 @@ interface Env { win(): BrowserWindow | null; data: string; game(): Game | null; 
 /** One compile at a time, for the user and the AI apps together. Two would take each other's project files out of the game. */
 export const turn = { taken: false };
 /** What an AI app may choose for a compile. Programs, typed options and paths are not among them. */
-const MAY = ['vis', 'light', 'look', 'hdr', 'onlyEnts', 'run', 'here', 'part', 'addons', 'mvis', 'mbsp', 'mseal', 'mopt', 'mrad', 'pack', 'scratch'] as const;
+const MAY = ['vis', 'light', 'look', 'style', 'hdr', 'onlyEnts', 'run', 'here', 'part', 'addons', 'mvis', 'mbsp', 'mseal', 'mopt', 'mrad', 'pack', 'scratch'] as const;
 const HELLO_MAX = 1024, LINE_MAX = 16 * 1024 * 1024;
 
 /**

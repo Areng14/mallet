@@ -184,6 +184,13 @@ export class MapScene {
     if (this.doors) { this.root.remove(this.doors); this.doors.geometry.dispose(); this.doors = null; }
     if (l) { const p = l.flatMap((f) => f.flatMap((a, i) => [a, f[(i + 1) % f.length]])).map((q) => new THREE.Vector3(...q)); this.doors = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(p), new THREE.LineBasicMaterial({ color: 0x3e8bff, transparent: true })); this.doors.renderOrder = 19; this.doors.frustumCulled = false; this.doors.layers.enableAll(); this.root.add(this.doors); }
   }
+  private walk: THREE.LineSegments | null = null;
+  /** Where the player went in the last playtest, at the height of their belt. */
+  setWalk(lines: Vec3[][] | null) {
+    if (this.walk) { this.root.remove(this.walk); this.walk.geometry.dispose(); this.walk = null; }
+    const p = (lines ?? []).flatMap((l) => l.slice(1).flatMap((b, i) => [l[i], b])); if (!p.length) return;
+    this.walk = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(p.map((q) => new THREE.Vector3(q[0], q[1], q[2] - 28))), new THREE.LineBasicMaterial({ color: 0x1fb6d9, depthTest: false, transparent: true })); this.walk.renderOrder = 19; this.walk.frustumCulled = false; this.root.add(this.walk);
+  }
   setLeak(pts: Vec3[] | null) {
     if (this.leak) { this.root.remove(this.leak); this.leak.geometry.dispose(); this.leak = null; }
     if (pts?.length) { this.leak = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts.map((p) => new THREE.Vector3(...p))), new THREE.LineBasicMaterial({ color: 0xff2d2d, depthTest: false, transparent: true })); this.leak.renderOrder = 20; this.leak.frustumCulled = false; this.root.add(this.leak); }

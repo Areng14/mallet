@@ -1,7 +1,11 @@
 import { promises as fs, existsSync } from 'node:fs';
 import path from 'node:path';
 import type { Game, Project, ProjectFile } from '../src/api';
+import { readPCF } from '../src/core/assets';
+import { openCues } from '../src/core/cuefile';
 import { readMDL } from '../src/core/mdl';
+import { soundFile } from '../src/core/sound';
+import { readText } from '../src/core/textfile';
 import { getTexture, writeVTF } from '../src/core/vtfwrite';
 
 /** The folders of a project that hold game files. */
@@ -48,8 +52,18 @@ export function inside(root: string, rel: string): string {
   if (!r || r.startsWith('..') || path.isAbsolute(r) || ![...KINDS, 'instances'].includes(r.split(path.sep)[0].toLowerCase())) throw new Error('That file is not part of the project.');
   return f;
 }
+/** Sounds and effects that a map asks for by name: the files each name is in, and what it needs itself. */
+type Names = Map<string, { file: string; uses: string[] }[]>;
+async function namesIn(have: Map<string, string>): Promise<Names> {
+  const out: Names = new Map(), add = (n: string, file: string, uses: string[]) => { const k = n.toLowerCase(), l = out.get(k); if (l) l.push({ file, uses }); else out.set(k, [{ file, uses }]); };
+  for (const [p, f] of have) try {
+    if (/^scripts\/(.+\/)?[^/]*sounds?[^/]*\.txt$/.test(p)) for (const c of openCues(readText(await fs.readFile(f)).text) ?? []) add(c.name, p, c.waves.map(soundFile));
+    if (p.startsWith('particles/') && p.endsWith('.pcf')) for (const e of readPCF(await fs.readFile(f))) add(e.name, p, [...e.materials, ...e.models, ...e.kids]);
+  } catch { /* A broken file is named when it is opened or packed. */ }
+  return out;
+}
 /** Every custom file a map needs, found by trying each value in it as a file. `loose` gives the place of a file that only this computer has. */
-export async function usedBy(text: string, loose: (p: string) => string | null, instance: (f: string) => Promise<{ path: string; text: string } | null>): Promise<{ files: Map<string, string>; maps: Map<string, string> }> {
+export async function usedBy(text: string, loose: (p: string) => string | null, instance: (f: string) => Promise<{ path: string; text: string } | null>, names?: Names): Promise<{ files: Map<string, string>; maps: Map<string, string> }> {
   const files = new Map<string, string>(), maps = new Map<string, string>(), seen = new Set<string>();
   const tidy = (s: string) => s.trim().toLowerCase().replace(/\\/g, '/').replace(/\/+/g, '/').replace(/^\//, '');
   const take = async (p: string): Promise<void> => {
@@ -63,6 +77,7 @@ export async function usedBy(text: string, loose: (p: string) => string | null, 
   };
   const tryAll = async (raw: string) => {
     if (raw.length > 260) return;
+    const key = raw.trim().toLowerCase(), by = names?.get(key); if (by && !seen.has('name:' + key)) { seen.add('name:' + key); for (const n of by) { await take(n.file); for (const u of n.uses) await tryAll(u); } }
     for (const w of raw.includes(' ') ? [raw, ...raw.split(/\s+/)] : [raw]) {
       const v = tidy(w).replace(/^[*#@<>^)}$!?]+/, ''); if (!v || /^[-\d. ]*$/.test(v) || v.includes('..')) continue;
       const m = v.replace(/^materials\//, '').replace(/\.(vmt|vtf|spr)$/, '');
@@ -115,7 +130,7 @@ type Inst = (map: string, f: string) => Promise<{ path: string; text: string } |
 /** The project's files that one map uses, and the ones that its other maps use. */
 export async function usesOf(p: Project, text: string, instance: Inst): Promise<{ here: Set<string>; others: Set<string> }> {
   const have = new Map((await filesOf(p.root)).map((f) => [f.path.toLowerCase(), path.join(p.root, f.path)]));
-  const of = async (map: string, t: string) => { const u = await usedBy(t, (f) => have.get(f) ?? null, (f) => instance(map, f)); return [...u.files.keys(), ...u.maps.keys()]; };
+  const names = await namesIn(have), of = async (map: string, t: string) => { const u = await usedBy(t, (f) => have.get(f) ?? null, (f) => instance(map, f), names); return [...u.files.keys(), ...u.maps.keys()]; };
   const rest = (await mapsOf(p.root)).map((m) => path.join(p.root, m.path)).filter((m) => m.toLowerCase() !== p.map.toLowerCase());
   const [here, ...others] = await Promise.all([of(p.map, text), ...rest.map(async (m) => of(m, await fs.readFile(m, 'latin1').catch(() => '')))]);
   return { here: new Set(here), others: new Set(others.flat()) };

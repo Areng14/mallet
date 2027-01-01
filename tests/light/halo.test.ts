@@ -4,7 +4,8 @@ import { expect, test } from 'vitest';
 import { type Bsp, entities, LUMP, readBSP, readGame, readPak, withGame, withLumps, writeBSP } from '../../src/core/bsp';
 import { get } from '../../src/core/kv';
 import type { Vec3 } from '../../src/core/math';
-import { graded } from '../../src/light/grade';
+import { GRADE, graded, gradeName } from '../../src/light/grade';
+import { STYLE } from '../../src/core/expert';
 import { glows, shafts, withHalos } from '../../src/light/halo';
 import { missingFrom, plantsOf } from '../../src/light/rest';
 import { readScene } from '../../src/light/scene';
@@ -60,4 +61,14 @@ test('the colours keep black, white and strong signs, and never turn dark into b
   let last = -1; for (let i = 0; i <= 64; i++) { const c = graded([i / 64, i / 64, i / 64]), m = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; expect(m).toBeGreaterThanOrEqual(last - 1e-6); last = m; }
   for (const v of [0.01, 0.03]) expect(graded([v, v, v])[1]).toBeGreaterThan(v * 0.7);
   const orange = graded([1, 0.5, 0]), blue = graded([0, 0.4, 1]); expect(orange[0]).toBeGreaterThan(0.95); expect(orange[2]).toBeLessThan(0.05); expect(blue[2]).toBeGreaterThan(0.9); expect(blue[0]).toBeLessThan(0.05);
+});
+
+test('the style makes lamps glow less or more, and at nothing leaves the map as it is', () => {
+  const s = scene(), bright = (n: number) => nums(of(glows(s, 48, n)[0], 'rendercolor'))[0]; expect(bright(0.5)).toBeLessThan(bright(1)); expect(bright(2)).toBeGreaterThan(bright(1));
+  const none = withHalos(b, s, { ...STYLE, glow: 0, contrast: 0, color: 0 }); expect(none).toEqual({ bsp: b, glows: 0, shafts: 0, graded: false });
+  const soft = withHalos(b, s, { ...STYLE, contrast: 50 }), file = gradeName({ contrast: 0.5, color: 1 }); expect(file).not.toBe(GRADE); expect(readPak(soft.bsp).some((f) => f.name === file)).toBe(true);
+});
+test('at every strength the colours keep their order, and at nothing they stay', () => {
+  for (const c of [[0.1, 0.2, 0.3], [0.9, 0.5, 0.2]] as [number, number, number][]) graded(c, { contrast: 0, color: 0 }).forEach((v, i) => expect(v).toBeCloseTo(c[i], 5));
+  for (const contrast of [0, 0.5, 1.5, 2]) for (const color of [0, 1, 2]) { let last = -1; for (let i = 0; i <= 64; i++) { const c = graded([i / 64, i / 64, i / 64], { contrast, color }), m = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; expect(m, `${contrast} ${color} ${i}`).toBeGreaterThanOrEqual(last - 1e-6); last = m; } }
 });

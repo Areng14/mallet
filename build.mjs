@@ -9,16 +9,16 @@ const out = resolve(process.env.MALLET_OUT ?? 'dist');
 mkdirSync(out, { recursive: true }); copyFileSync('electron/icon.ico', out + '/icon.ico'); copyFileSync('src/light/light.html', out + '/light.html');
 // Without Go, Mallet still works, with Valve's visibility step and a slower geometry step.
 const run = (exe, args, cwd) => new Promise((done, fail) => execFile(exe, args, { cwd }, (e, _o, err) => (e ? fail(new Error(err || e.message)) : done()))), version = JSON.parse(readFileSync('package.json', 'utf8')).version;
-const go = (name, cwd) => run('go', ['build', '-trimpath', '-ldflags=-s -w', '-o', name, '.'], cwd);
-/** Each program, its code, what Windows says it is, and its own icon if it has one. */
-const TOOLS = [['mbsp', 'bsp', 'Mallet geometry compiler', true], ['mvis', 'vis', 'Mallet visibility compiler', true], ['mray', 'rad', 'Mallet lighting compiler', true], ['mstamp', 'stamp', 'Mallet compile cache'], ['msteam', 'steam', 'Mallet Workshop publisher'], ['mnode', 'node', 'Mallet link for AI apps'], ['mupdate', 'update', 'Mallet updater']];
+const go = (name, cwd, window) => run('go', ['build', '-trimpath', `-ldflags=-s -w${window ? ' -H=windowsgui' : ''}`, '-o', name, '.'], cwd);
+/** Each program, its code, what Windows says it is, its own icon if it has one, and whether it has a window. */
+const TOOLS = [['mbsp', 'bsp', 'Mallet geometry compiler', true], ['mvis', 'vis', 'Mallet visibility compiler', true], ['mray', 'rad', 'Mallet lighting compiler', true], ['mstamp', 'stamp', 'Mallet compile cache'], ['msteam', 'steam', 'Mallet Workshop publisher'], ['mnode', 'node', 'Mallet link for AI apps'], ['mupdate', 'update', 'Mallet updater'], ['msetup', 'setup', 'Mallet setup', false, true]];
 async function tools() {
   const brand = resolve(tmpdir(), `mallet-brand-${process.pid}.exe`), branded = go(brand, 'compiler/brand').then(() => true, () => false);
-  await Promise.all(TOOLS.map(async ([name, dir, about, icon]) => {
+  await Promise.all(TOOLS.map(async ([name, dir, about, icon, window]) => {
     const exe = `${out}/${name}.exe`;
-    try { await go(exe, `compiler/${dir}`); } catch (e) { console.warn(`${name} was not built: ${e.message}`); return; }
+    try { await go(exe, `compiler/${dir}`, window); } catch (e) { console.warn(`${name} was not built: ${e.message}`); return; }
     // A program without its icon works just as well.
-    if (await branded) await run(brand, [exe, icon ? `compiler/${dir}/icon.ico` : 'electron/icon.ico', version, about]).catch((e) => console.warn(`${name} has no icon: ${e.message}`));
+    if (await branded) await run(brand, [exe, icon ? `compiler/${dir}/icon.ico` : 'electron/icon.ico', version, about, ...(window ? [`compiler/${dir}/app.manifest`] : [])]).catch((e) => console.warn(`${name} has no icon: ${e.message}`));
   }));
   rmSync(brand, { force: true });
 }

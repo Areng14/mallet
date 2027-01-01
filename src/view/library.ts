@@ -192,6 +192,8 @@ export interface Mat { name: string; vmt: Vmt | null; state: 'loading' | 'ok' | 
 export interface ModelRes { path: string; mdl: Mdl; /** How a copy of it can be sized: in any direction, only evenly, or not at all. */ grows: 'any' | 'even' | null; made: MadeFor; geos: { geo: THREE.BufferGeometry; material: number }[]; matNames: (skin: number) => string[]; /** The animation it is shown in. `rest` is the frame it stands still in. */ clip?: Clip & { rest: number }; shown?: number; /** It is moving now. */ running?: boolean; /** Where things can be attached, with the pose it is shown in and the one it starts in, which is when the game attaches things. */ spots: Spot[]; pose: M34[] | null; still: M34[] | null; /** False once it went out of view. */ drawn?: boolean }
 
 const ROOT = 'materials/';
+/** A text file with named sounds in it. */
+export const isCues = (p: string) => /^(scripts\/(.+\/)?[^/]*sounds?[^/]*|maps\/[^/]*_level_sounds)\.txt$/i.test(p) && !/manifest|soundscape|surface/i.test(p);
 export class Library {
   game: Game | null = null; /** HammerAddons is installed for the game. */ addons = false; fgd: Fgd | null = null; /** Textures that give off light, from the game's lights.rad. */ glows = new Map<string, [number, number, number]>();
   materials: string[] = []; models: string[] = []; particles: string[] = []; sounds: string[] = []; scripts: string[] = []; scenes: string[] = [];
@@ -205,7 +207,7 @@ export class Library {
   onReady: (kind: 'material' | 'model' | 'instance', name: string) => void = () => {};
 
   open(o: OpenedGame) {
-    this.game = o.game; this.addons = !!o.addons; this.materials = o.materials; this.models = o.models; this.particles = o.particles; this.sounds = o.sounds; this.scripts = o.scripts; this.scenes = o.scenes; this.audio.open(o.soundScripts);
+    this.game = o.game; this.addons = !!o.addons; this.materials = o.materials; this.models = o.models; this.particles = o.particles; this.sounds = o.sounds; this.scripts = o.scripts; this.scenes = o.scenes; this.cueFiles = o.soundScripts; this.audio.open(o.soundScripts);
     this.matSet = new Set(o.materials); this.modelSet = new Set(o.models); this.base = null; if (this.own.length) this.setProject(this.own, []);
     this.glows = new Map([...readRad(o.rad).lights].map(([k, v]) => [k, v.hdr]));
     this.fgd = parseFGD(o.fgd, (n) => o.includes[n.toLowerCase()] ?? null);
@@ -223,17 +225,19 @@ export class Library {
   /** Files of the game that changed while Mallet runs. Textures that did not change stay loaded. */
   changed(l: { path: string; there: boolean }[]) {
     const own = this.own, to = this.base ?? this, fix = (list: string[], dir: string, ext: RegExp, cut: boolean) => { const on = l.filter((f) => f.path.startsWith(dir) && ext.test(f.path)); if (!on.length) return list; const s = new Set(list); let n = false; for (const f of on) { const k = f.path.slice(dir.length).replace(cut ? ext : /$^/, ''); if (s.has(k) !== f.there) n = true; if (f.there) s.add(k); else s.delete(k); } return n ? [...s].sort() : list; };
-    to.materials = fix(to.materials, 'materials/', /\.vmt$/, true); to.models = fix(to.models, 'models/', /\.mdl$/, true); to.sounds = fix(to.sounds, 'sound/', /\.(wav|mp3)$/, false);
+    to.materials = fix(to.materials, 'materials/', /\.vmt$/, true); to.models = fix(to.models, 'models/', /\.mdl$/, true); to.sounds = fix(to.sounds, 'sound/', /\.(wav|mp3)$/, false); to.particles = fix(to.particles, 'particles/', /\.pcf$/, true); for (const f of l) if (isCues(f.path) && f.there && !this.cueFiles.includes(f.path)) this.cueFiles = [f.path, ...this.cueFiles];
     const names = l.map((f) => f.path); this.setProject(own, names);
     // Any material may use a picture that changed.
     if (names.some((f) => f.endsWith('.vtf'))) { this.mats.clear(); this.moving.clear(); this.thumbs.clear(); }
   }
-  private own: string[] = []; private base: { materials: string[]; models: string[]; sounds: string[] } | null = null;
+  private own: string[] = []; private base: { materials: string[]; models: string[]; sounds: string[]; particles: string[] } | null = null; private cueFiles: string[] = [];
   /** Adds the open project's files to the game's. `changed` ones are read again. */
   setProject(files: string[], changed: string[]) {
-    this.own = files; this.base ??= { materials: this.materials, models: this.models, sounds: this.sounds };
+    this.own = files; this.base ??= { materials: this.materials, models: this.models, sounds: this.sounds, particles: this.particles };
     const pick = (dir: string, ext: RegExp, cut: boolean) => files.filter((f) => f.startsWith(dir) && ext.test(f)).map((f) => f.slice(dir.length).replace(cut ? ext : /$^/, '')), all = (a: string[], b: string[]) => (b.length ? [...new Set([...a, ...b])].sort() : a);
-    this.materials = all(this.base.materials, this.ownMaterials = pick('materials/', /\.vmt$/, true)); this.models = all(this.base.models, pick('models/', /\.mdl$/, true)); this.sounds = all(this.base.sounds, pick('sound/', /\.(wav|mp3)$/, false));
+    this.materials = all(this.base.materials, this.ownMaterials = pick('materials/', /\.vmt$/, true)); this.models = all(this.base.models, pick('models/', /\.mdl$/, true)); this.sounds = all(this.base.sounds, pick('sound/', /\.(wav|mp3)$/, false)); this.particles = all(this.base.particles, pick('particles/', /\.pcf$/, true));
+    // The project's own sound names come first, as they do in the game once the map is packed.
+    const cues = [...new Set([...files.filter(isCues), ...this.cueFiles])]; if (cues.join() !== this.audio.files.join() || changed.some(isCues)) this.audio.open(cues);
     this.matSet = new Set(this.materials); this.modelSet = new Set(this.models);
     for (const f of changed) {
       if (f.endsWith('.vtf')) { const k = f.slice(10, -4); for (const t of [...this.textures.keys()]) if (t.startsWith(k + '|')) this.textures.delete(t); if (this.pictures.delete(k)) this.shown++; }
@@ -329,8 +333,13 @@ export class Library {
     if (c?.model) return c.model; const def = c?.modelFromKey && !own ? c.props.find((p) => p.name.toLowerCase() === 'model')?.def : undefined; return def && /\.mdl$/i.test(def) ? def : undefined;
   }
 
-  material(name: string): Mat {
-    const k = texPath(name);
+  /** A material read from text that may not be saved yet. The map goes on using the saved one. */
+  trial(name: string, text: string): Mat { const k = '~' + texPath(name), was = this.mats.get(k); this.mats.delete(k); this.moving.delete(k); if (was) void was.ready.then(() => { for (const x of [was.normal, was.selected, was.model, was.modelSel, was.decal]) x.dispose(); }); return this.material(k, text); }
+  dropTrial(name: string) { const k = '~' + texPath(name); this.mats.delete(k); this.moving.delete(k); }
+  /** True when a material changes by itself. */
+  lives(m: Mat) { return this.moving.has(m.name) || !!m.vmt && (!!m.vmt.water || !!m.vmt.field || !!m.vmt.layers); }
+  material(name: string, text?: string): Mat {
+    const k = text === undefined ? texPath(name) : name;
     const hit = this.mats.get(k);
     if (hit) return hit;
     const all0 = [surface(0), surface(1), surface(0), surface(1), surface(0)]; for (const x of all0) (x.defaultAttributeValues as Record<string, number[]>).tint = [0, 0, 0, 1];
@@ -339,7 +348,7 @@ export class Library {
     const all = [m.normal, m.selected, m.model, m.modelSel, m.decal], over = (x: THREE.ShaderMaterial) => { x.transparent = true; x.depthWrite = false; x.polygonOffset = true; x.polygonOffsetFactor = -2; x.polygonOffsetUnits = -16; }; over(m.decal);
     const set = (f: (u: Record<string, THREE.IUniform>, mat: THREE.ShaderMaterial, model: boolean) => void) => all.forEach((x) => f(x.uniforms, x, x === m.model || x === m.modelSel || x === m.decal));
     m.ready = (async () => {
-      const src = this.matSet.has(k) ? await this.vmtText(k) : null;
+      const src = text ?? (this.matSet.has(k) ? await this.vmtText(k) : null);
       const v = src ? await readVMT(src, (p) => this.vmtText(p)).catch(() => null) : null;
       const t = v?.base ? await this.texture(v.base) : null, t2 = v?.base2 ? await this.texture(v.base2) : null, tg = v?.tint ? await this.texture(v.tint) : v?.glowEnv && !v.base2 ? await this.texture(v.glowEnv) : v?.glow && v.glowMask && !v.base2 ? await this.texture(v.glowMask) : v?.second ? await this.texture(v.second.tex) : null, t3 = v?.over ?? v?.detail ? await this.texture((v!.over ?? v!.detail)!.tex) : null, tb = v?.bump ? await this.texture(v.bump.tex) : null, te = v?.env ? await this.cube(v.env.tex) : null, tm = te && v?.env?.mask === 'own' ? await this.texture(v.env.own!) : null;
       const tr = v?.room?.mask === 'own' ? await this.texture(v.room.own!) : null, tx = v?.seam && t2 ? await this.texture(v.seam) : v?.phong?.tex ? await this.texture(v.phong.tex) : null, t2b = t2 && tb && v?.bump2 ? await this.texture(v.bump2) : null;
@@ -498,6 +507,8 @@ export class Library {
       await take(`models/${k}.mdl`, 0); return out;
     })()); return p;
   }
+  /** The same as `animations`, for those who can wait. */
+  async animationsOf(path: string): Promise<string[]> { await this.animsOf(modelKey(path)).catch(() => {}); this.animations(path); await Promise.resolve(); await Promise.resolve(); return this.animations(path); }
   /** The names of a model's animations. Empty until they are read. */
   animations(path: string): string[] {
     const k = modelKey(path), hit = this.anims.get(k); if (hit !== undefined) return hit ?? []; this.anims.set(k, null);

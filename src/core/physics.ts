@@ -33,23 +33,29 @@ export function slab(a: Vec3, b: Vec3, c: Vec3, up: Vec3, thick = 12): Hull | nu
 
 const M = 1 / 0.0254;
 /** The solid pieces of a model, from its collision file. Only the first solid counts: the rest belong to ragdolls. */
-export function readPHY(d: Uint8Array): Vec3[][] {
-  const v = new DataView(d.buffer, d.byteOffset, d.byteLength), out: Vec3[][] = [];
-  if (d.length < 24) return out;
-  const head = v.getInt32(0, true), size = v.getInt32(head, true), at = head + 4;
-  if (head < 16 || size < 76 || at + size > d.length || v.getUint32(at, true) !== 0x59485056 || v.getInt16(at + 6, true) !== 0) return out;
-  const s = at + 28, root = s + v.getInt32(s + 32, true), end = at + size, seen = new Set<number>();
-  const walk = (n: number, depth: number) => {
-    if (depth > 64 || n < s || n + 28 > end || seen.has(n)) return; seen.add(n);
-    const right = v.getInt32(n, true), off = v.getInt32(n + 4, true);
-    if (right) { walk(n + 28, depth + 1); walk(n + right, depth + 1); return; }
-    const l = n + off; if (l < s || l + 16 > end) return;
-    const pts = l + v.getInt32(l, true), tris = v.getInt16(l + 12, true), used = new Set<number>();
-    for (let t = 0; t < tris && l + 32 + t * 16 <= end; t++) for (let e = 0; e < 3; e++) used.add(v.getUint16(l + 20 + t * 16 + e * 4, true));
-    const p: Vec3[] = []; for (const i of used) { const o = pts + i * 16; if (o < s || o + 12 > end) return; p.push([v.getFloat32(o, true) * M, v.getFloat32(o + 8, true) * M, -v.getFloat32(o + 4, true) * M]); }
-    if (p.length > 3) out.push(p);
-  };
-  walk(root, 0); return out;
+export const readPHY = (d: Uint8Array): Vec3[][] => solidsOf(d, 1).solids[0] ?? [];
+/** Every solid of a collision file with its pieces, and the text after them that says how they hang together. */
+export function solidsOf(d: Uint8Array, most = 256): { solids: Vec3[][][]; text: string } {
+  const v = new DataView(d.buffer, d.byteOffset, d.byteLength), solids: Vec3[][][] = [];
+  if (d.length < 24) return { solids, text: '' };
+  const count = Math.min(most, v.getInt32(8, true) || 1); let head = v.getInt32(0, true);
+  for (let i = 0; i < count; i++) {
+    const out: Vec3[][] = []; if (head < 16 || head + 4 > d.length) break; const size = v.getInt32(head, true), at = head + 4; if (size <= 0) break; head = at + size;
+    if (size < 76 || at + size > d.length || v.getUint32(at, true) !== 0x59485056 || v.getInt16(at + 6, true) !== 0) { solids.push(out); continue; }
+    const s = at + 28, root = s + v.getInt32(s + 32, true), end = at + size, seen = new Set<number>();
+    const walk = (n: number, depth: number) => {
+      if (depth > 64 || n < s || n + 28 > end || seen.has(n)) return; seen.add(n);
+      const right = v.getInt32(n, true), off = v.getInt32(n + 4, true);
+      if (right) { walk(n + 28, depth + 1); walk(n + right, depth + 1); return; }
+      const l = n + off; if (l < s || l + 16 > end) return;
+      const pts = l + v.getInt32(l, true), tris = v.getInt16(l + 12, true), used = new Set<number>();
+      for (let t = 0; t < tris && l + 32 + t * 16 <= end; t++) for (let e = 0; e < 3; e++) used.add(v.getUint16(l + 20 + t * 16 + e * 4, true));
+      const p: Vec3[] = []; for (const i of used) { const o = pts + i * 16; if (o < s || o + 12 > end) return; p.push([v.getFloat32(o, true) * M, v.getFloat32(o + 8, true) * M, -v.getFloat32(o + 4, true) * M]); }
+      if (p.length > 3) out.push(p);
+    };
+    walk(root, 0); solids.push(out);
+  }
+  let text = ''; if (count >= v.getInt32(8, true)) for (let i = head; i < d.length && d[i]; i++) text += String.fromCharCode(d[i]); return { solids, text };
 }
 
 type Q = [number, number, number, number];

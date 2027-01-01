@@ -12,6 +12,7 @@ import { norm, add, applyInvT, applyPoint, dist, type Box, type Mat, mul, dot, s
 import { autoGroups, autoKey } from '../core/autovis';
 import { FacePick } from './facepick';
 import { Compiling } from './compiling';
+import { Playtest } from './playtest';
 import { Publishing } from './publishing';
 import { Ground } from './ground';
 import { LuxGrid } from './luxgrid';
@@ -82,7 +83,7 @@ export interface Pointer { vp: Viewport; x: number; y: number; shift: boolean; c
 
 /** One open map. The one in front is what the rest of the editor works on; the others wait as they were left. */
 export interface Sheet {
-  readonly id: number; readonly doc: Doc; path: string | null; /** Its project's folder. */ root: string | null; recoverId: string;
+  readonly id: number; readonly doc: Doc; path: string | null; /** What it is called until it is saved. */ name?: string; /** Its project's folder. */ root: string | null; recoverId: string;
   hidden: Set<number>; /** Automatic visgroups that are not shown. */ autoOff: ReadonlySet<string>; locked: Set<number>; leak: Vec3[] | null; cams: { eye: Vec3; look: Vec3 }[]; cam: number;
   /** The maps this one was entered from as an instance, nearest last. */ trail: { path: string; name: string; at: Mat; file: string }[];
   /** Where each view was looking. Empty until the map has been in front once. */ eyes: { eye: Vec3; yaw: number; pitch: number; center: Vec3; zoom: number }[];
@@ -112,7 +113,7 @@ export class Editor {
   menuAt: { x: number; y: number; flat: boolean } | null = null;
   /** Waiting for a click on an entity, to use it as the end of a connection. */
   picking: ((e: Entity) => void) | null = null;
-  readonly faces = new FacePick(this); readonly compiling = new Compiling(this); readonly publishing = new Publishing(this);
+  readonly faces = new FacePick(this); readonly compiling = new Compiling(this); readonly playtest = new Playtest(this); readonly publishing = new Publishing(this);
   propTab: 'keys' | 'io' | 'vis' | 'raw' = 'keys';
   /** The entity a click would pick right now. */
   aim: Entity | null = null;
@@ -181,7 +182,7 @@ export class Editor {
     if ((e.changed.size || e.meta) && !e.all && this.doc.dirty && !this.saveTimer && this.prefs.backup) this.saveTimer = window.setTimeout(() => { this.saveTimer = 0; void this.autosave(); }, this.prefs.backup * 1000);
   }
   async autosave() { if (this.doc.dirty) await window.api.autosave(this.recoverId, this.path, this.doc.text()).catch((e) => this.say('Autosave failed: ' + e.message, true)); }
-  get fileName() { return this.path ? this.path.split(/[\\/]/).pop()! : 'Untitled'; }
+  get fileName() { return this.path ? this.path.split(/[\\/]/).pop()! : this.sheet.name ?? 'Untitled'; }
   title() { window.api.setTitle(`${this.doc.dirty ? '*' : ''}${this.fileName} - Mallet`, this.doc.dirty); }
   check() {
     this.problems = findProblems(this.doc, { fgd: this.lib.fgd, hasMaterial: (n) => this.lib.hasMaterial(n), hasModel: (n) => this.lib.hasModel(n), missingInstance: (f) => this.lib.instance(this.path, f) === null, paintsInside: (f) => !!f && !!this.lib.instance(this.path, f)?.objects.some(paints), madeFor: (m) => this.lib.model(m)?.made });
@@ -238,7 +239,7 @@ export class Editor {
     // A new map nobody touched makes way for the one that is opened.
     if (blank) this.sheets.splice(this.sheets.indexOf(was), 1);
     this.picking = this.aim = this.faces.on = null; this.marked = []; this.wantOutput = null; this.graphOf = null; this.around?.ghost.drop(); this.around = null;
-    this.sheet = s; this.scene.setLeak(s.leak); this.scene.setDrag(null); this.lib.forgetInstances(); this.attach(s.doc);
+    this.sheet = s; this.scene.setLeak(s.leak); this.playtest.draw(); this.scene.setDrag(null); this.lib.forgetInstances(); this.attach(s.doc);
     if (s.eyes.length) this.views.forEach((v, i) => Object.assign(v, s.eyes[i])); else { if (s.doc.repairs.length) this.say(s.doc.repairs.join(' '), true); this.firstView(); }
     if (s.trail.length) void this.showAround();
     this.check(); this.title(); this.redraw(); this.notify(); this.keepTabs();
@@ -302,6 +303,17 @@ export class Editor {
       this.say(`Could not open ${path.split(/[\\/]/).pop()}: ${(e as Error).message.replace(/^Error invoking.*?Error: /, '')}`, true);
     } finally { this.loading = null; this.notify(); }
   }
+  /** Opens a compiled map as a new one that is not saved yet. */
+  openCompiled(path: string, keep?: () => void) {
+    return this.next(async () => {
+      const file = path.split(/[\\/]/).pop()!; this.loading = 'Opening compiled map'; this.notify();
+      try {
+        const r = await window.api.openCompiled(path), d = Doc.load(r.text); await this.enter({ ...sheetOf(d), name: file.replace(/\.bsp$/i, '') });
+        d.edit('Open compiled map', (t) => { t.meta = { ...t.meta }; }); void this.autosave();
+        this.say([`Opened ${file} as a new map.`, ...r.lost.slice(0, 3), ...(r.files ? [`It brought ${r.files === 1 ? 'one file' : `${r.files} files`} of its own. A project keeps them with the map.`] : [])].join(' '), false, r.files && keep ? { name: 'Make project…', run: keep } : undefined);
+      } catch (e) { this.say(`Could not open ${file}: ${(e as Error).message.replace(/^Error invoking.*?Error: /, '')}`, true); } finally { this.loading = null; this.notify(); }
+    });
+  }
   /** The map as text, for a copy. */
   mapText() { return this.fileText(); }
   /** The map now lives in another file, which already holds it as it is here. */
@@ -328,7 +340,7 @@ export class Editor {
     } catch (e) { this.say('That version could not be read: ' + (e as Error).message, true); }
   }
   async save(as = false): Promise<boolean> {
-    const path = as || !this.path ? await window.api.pickSave(this.path ?? 'untitled.vmf') : this.path;
+    const path = as || !this.path ? await window.api.pickSave(this.path ?? `${this.sheet.name ?? 'untitled'}.vmf`) : this.path;
     if (!path) return false;
     if (this.sheets.some((s) => s !== this.sheet && samePath(s.path, path))) { this.say(`${path.split(/[\\/]/).pop()} is open in another tab. Close it there first.`, true); return false; }
     try {
@@ -390,6 +402,7 @@ export class Editor {
   showSettings(page = this.prefsTab.page) { this.prefsTab = { open: true, front: true, page }; this.notify(); }
   closeSettings() { this.prefsTab = { ...this.prefsTab, open: false, front: false }; this.redraw(); this.notify(); }
   /** Whether something other than the map is in front. */
+  /** The tools of each open file that has some, by its path. */ readonly fileTools = new Map<string, import('../ui/filetools').FileTool[]>();
   get away() { return this.prefsTab.front || this.project.at !== null; }
   useMaterial(name: string) { const n = name.replace(/\\/g, '/'); this.prefs = { ...this.prefs, material: n, recentMats: [n, ...this.prefs.recentMats.filter((m) => m.toLowerCase() !== n.toLowerCase())].slice(0, 24) }; this.saveSettings(); this.notify(); }
   async openGame(id: string): Promise<boolean> {

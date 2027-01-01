@@ -3,7 +3,7 @@ import type { AiJob, CompileEvent } from '../../api';
 import { areaOf, withArea, areasOf, withAreas, pickedOf } from '../../core/area';
 import { geoOf } from '../../core/solid';
 import type { Doc } from '../../core/doc';
-import { BASIC, type CompilePrefs, presetOf, usePreset } from '../../core/expert';
+import { BASIC, type CompilePrefs, ownStyle, presetOf, usePreset } from '../../core/expert';
 import { limitsOfBsp } from '../../core/limits';
 import type { Box, Vec3 } from '../../core/math';
 import type { Obj } from '../../core/model';
@@ -43,7 +43,7 @@ const FROM: Record<string, AiJob['light']> = { off: 'off', fast: 'fast', full: '
 /** A setup from the compile window as a job, with what an AI may not run left out and named. */
 function setup(p: CompilePrefs, pro: boolean): { job: AiJob; left: string[] } {
   const left = pro ? [...(p.own ?? []).filter((x) => x.on).map((x) => `the user's step "${x.name}"`), ...Object.entries(p.tools ?? {}).filter(([k, v]) => v && k !== 'game').map(([k]) => `another program for ${k}`), ...Object.entries(p.more ?? {}).filter(([k, v]) => v && k !== 'game').map(([k]) => `typed options for ${k}`)] : [];
-  return { left, job: { vis: p.vis as 'fast', light: (p.light === 'best' && pro && (p.mrad === false || p.tools?.vrad) ? 'full' : p.light) as 'fast', look: p.look, hdr: p.hdr, onlyEnts: p.onlyEnts, run: false, pack: p.pack, ...(pro ? { addons: p.addons !== false, mvis: p.mvis !== false, mbsp: p.mbsp !== false, mseal: p.mseal !== false, mopt: p.mopt !== false, mrad: p.mrad !== false } : {}) } };
+  return { left, job: { vis: p.vis as 'fast', light: (p.light === 'best' && pro && (p.mrad === false || p.tools?.vrad) ? 'full' : p.light) as 'fast', look: p.look, style: ownStyle(p.style), hdr: p.hdr, onlyEnts: p.onlyEnts, run: false, pack: p.pack, ...(pro ? { addons: p.addons !== false, mvis: p.mvis !== false, mbsp: p.mbsp !== false, mseal: p.mseal !== false, mopt: p.mopt !== false, mrad: p.mrad !== false } : {}) } };
 }
 const isPro = (p: CompilePrefs) => p.advanced ?? [p.addons, p.mvis, p.mseal, p.mopt, p.mrad].includes(false);
 function presets(ed: Editor) {
@@ -77,7 +77,7 @@ function plan(c: Claude, a: Args): { job: AiJob; notes: string[] } {
     if (!hit && want !== 'current') throw new Say(`There is no preset named "${a.preset}". There are: current, ${all.map((x) => x.name).join(', ')}.`);
     const r = setup(hit ? usePreset(p, hit.name, saved) : p, hit && saved.includes(hit as never) ? true : isPro(p)); job = r.job;
     if (r.left.length) notes.push(`Left out, because an AI cannot run it: ${r.left.join(', ')}.`);
-  } else { const q = a.quality ?? 'check'; job = { vis: q === 'check' ? 'off' : q, light: q === 'check' ? 'off' : q, hdr: p.hdr, onlyEnts: false, run: false }; }
+  } else { const q = a.quality ?? 'check'; job = { vis: q === 'check' ? 'off' : q, light: q === 'check' ? 'off' : q, style: ownStyle(p.style), hdr: p.hdr, onlyEnts: false, run: false }; }
   if (a.visibility) job.vis = a.visibility; if (a.lighting) job.light = FROM[a.lighting]; if (a.lighting_look) { if (!/^(full|best)$/.test(job.light)) throw new Say('lighting_look goes with full or ultra lighting.'); job.look = a.lighting_look; }
   for (const [k, to] of [['hdr', 'hdr'], ['only_entities', 'onlyEnts'], ['pack', 'pack'], ['seal', 'mseal'], ['optimize', 'mopt'], ['hammer_addons', 'addons'], ['from_scratch', 'scratch']] as const) if (a[k] !== undefined) job[to] = a[k];
   if (a.valve_tools) Object.assign(job, { mbsp: !a.valve_tools.includes('geometry'), mvis: !a.valve_tools.includes('visibility'), mrad: !a.valve_tools.includes('lighting') });
