@@ -8,13 +8,15 @@ A map editor for Source games, with its own compile tools. It reads and writes t
 
 ## Get started
 
-You need Windows, [Node](https://nodejs.org) 22.12 or newer, and a Source game from Steam that comes with its map tools, such as Portal 2. [Go](https://go.dev/dl/) 1.26 is optional, but compiling is slower without it.
+You need Windows and a Source game from Steam that comes with its map tools, such as Portal 2. Nothing else has to be installed.
 
-1. Download this repository.
-2. Open `Mallet.cmd`. The first start installs and builds everything, so it takes longer.
-3. Open a map with Ctrl+O, or drop a `.vmf` onto `Mallet.cmd`.
+1. Download the `.zip` from [Releases](https://github.com/Areng14/mallet/releases) and unpack it where you want to keep it.
+2. Open `Mallet.exe`. Windows may warn that it doesn't know the app, since it isn't signed. Choose **More info**, then **Run anyway**.
+3. Open a map with Ctrl+O.
 
 Mallet finds your Steam games by itself.
+
+New versions download in the background and are put in place when you close Mallet. You can turn that off in Settings (Ctrl+,), under General. Keep Mallet in a folder you can write to, so not in Program Files.
 
 ## What it can do
 
@@ -100,12 +102,17 @@ Mallet is at version 0.1, and Portal 2 gets most of the testing.
 
 ## Working on Mallet
 
+To run Mallet from the code, you need [Node](https://nodejs.org) 22.12 or newer. [Go](https://go.dev/dl/) 1.26 builds the compile tools. Without it, Mallet still runs, but compiling is slower. `Mallet.cmd` installs, builds and opens it the first time.
+
 | Command | What it does |
 | --- | --- |
 | `npm install` | Gets what the code needs |
 | `npm start` | Builds Mallet and opens it |
+| `npm run pack` | Makes the app and its `.zip` in `release`, which needs Go |
 | `npm run typecheck` | Checks the types |
 | `npm test` | Runs the tests, some of them on the games and maps on this computer |
+
+To release a new version, raise `version` in `package.json`, run `npm run pack`, and upload the `.zip` to a GitHub release with that version as its tag, such as `v0.2.0`. Every Mallet then finds it by itself, as long as the repository is public. GitHub hides the releases of a private one. `updates` in `package.json` says which repository it looks in.
 
 `npm test` also runs the AI tools in a Mallet of its own, off the screen. Set `MALLET_COMPILE=1` to include a real compile, which briefly writes to the game's folder.
 
@@ -118,7 +125,7 @@ Mallet is at version 0.1, and Portal 2 gets most of the testing.
 | `src/script` | Help for scripts |
 | `src/mcp` | What an AI app can do in Mallet |
 | `electron` | Files, games and compiling |
-| `compiler` | The Go programs: `mvis`, `mbsp` and ray tracing |
+| `compiler` | The Go programs, such as `mvis`, `mbsp` and ray tracing |
 | `vscode` | An extension for Mallet's scripts in VS Code, not tried there yet |
 | `tests` | Tests |
 

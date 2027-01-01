@@ -33,6 +33,7 @@ import { EditToolbar, partsOf } from './toolbar';
 import { isNote } from '../view/notes';
 import { HotspotEditor } from './hotspots';
 import { Publish } from './publish';
+import { sayUpdates, UpdateButton } from './updates';
 import { Bevel, MakeProp, Mirror, Reference, Tiles, Vary } from './craft';
 import { Compile, Duplicate, Games, GoTo, Hollow, Keys, Limits, Palette, Recover, Replace, Transform, Unsaved, Versions } from './dialogs';
 
@@ -68,6 +69,7 @@ export function App({ ed }: { ed: Editor }) {
     const drop = (e: DragEvent) => e.preventDefault();
     const put = (e: DragEvent) => { if (e.defaultPrevented) return; e.preventDefault(); const l = [...e.dataTransfer?.files ?? []]; if (l.length === 1 && /\.vmf$/i.test(l[0].name)) void ed.open(window.api.pathOf(l[0])); else if (l.length && !ed.project.info && l.every((f) => /\.nut$/i.test(f.name))) void (async () => { for (const f of l) await ed.project.openScript(window.api.pathOf(f)); })(); else if (l.length) void ed.project.add(l); };
     window.addEventListener('dragover', drop); window.addEventListener('drop', put);
+    const fresh = sayUpdates(ed, ui);
     const c = window.api.onPaneClosed((n) => (n === 'graph' ? ed.showGraph(false) : ed.showProps(false)));
     const key = (e: KeyboardEvent, apart = false) => {
       if (live.current.dlg || e.isComposing) return;
@@ -94,7 +96,7 @@ export function App({ ed }: { ed: Editor }) {
       if (c) { e.preventDefault(); if (!c.off) c.run(); }
     };
     keyRef.current = key; window.addEventListener('keydown', key as (e: KeyboardEvent) => void);
-    return () => { a(); b(); c(); window.removeEventListener('keydown', key as (e: KeyboardEvent) => void); window.removeEventListener('open-instance', inst); window.removeEventListener('dragover', drop); window.removeEventListener('drop', put); };
+    return () => { a(); b(); c(); fresh(); window.removeEventListener('keydown', key as (e: KeyboardEvent) => void); window.removeEventListener('open-instance', inst); window.removeEventListener('dragover', drop); window.removeEventListener('drop', put); };
   }, []);
 
   const [sysDark, setSys] = useState(matchMedia('(prefers-color-scheme: dark)').matches);
@@ -120,7 +122,7 @@ export function App({ ed }: { ed: Editor }) {
   return <div className="app" style={ed.prefs.side ? { gridTemplateColumns: `72px minmax(0, 1fr) ${ed.prefs.side}px` } : undefined}>
     <header className="bar"><Logo /><nav aria-label="Menu">{Object.entries(cmds).map(([n, all]) => [n, all.filter((x) => !x?.quiet).filter((x, i, l) => x || (i > 0 && l[i - 1]))] as const).map(([n, l]) => <MenuButton key={n} className="menubtn" items={items(n, l)} open={menu === n} setOpen={(o) => setMenu(o ? n : null)} onHoverSwitch={() => menu && menu !== n && setMenu(n)}>{n}</MenuButton>)}</nav>
       <div className="title">{ed.parent && !file && <Button small icon={ArrowLeft} onClick={() => void ed.leaveInstance()}>{`Back to ${ed.parent.name.replace(/\.vmf$/i, '')}`}</Button>}</div>
-      <CompileButton ed={ed} open={() => setDlg({ id: 'compile' })} /></header>
+      <UpdateButton ed={ed} ui={ui} /><CompileButton ed={ed} open={() => setDlg({ id: 'compile' })} /></header>
     <Rail ed={ed} file={file} cmds={cmds} edit={() => setDlg({ id: 'toolbar' })} />
     <main><Tabs ed={ed} ui={ui} add={[flat('new'), { name: 'New script…', off: !ed.project.info, run: () => setDlg({ id: 'newfile', arg: 'Script' }) }, flat('newproject'), flat('open')]} /><div className="front"><div className="mapside" inert={file}><Options ed={ed} ui={ui} /><Views ed={ed} ready={ready} />{ready && ed.prefs.tray.open && <Tray ed={ed} onSave={() => setDlg({ id: 'saveprefab' })} />}</div><FilePane ed={ed} />{ed.prefsTab.open && <Settings ed={ed} ui={ui} />}</div></main>
     <aside className="side"><PanelEdge ed={ed} /><div className="tabs top" role="tablist">{([['files', 'Files'], ['outline', 'Outline'], ['links', 'Connections'], ['problems', errs ? `Problems ${errs > 99 ? '99+' : errs}` : 'Problems'], ['history', 'History']] as const).map(([k, n]) => <button key={k} role="tab" aria-selected={ed.prefs.panel === k} onClick={() => ed.set('panel', k)}>{n}</button>)}</div>

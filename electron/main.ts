@@ -18,6 +18,7 @@ import { findGames } from './games';
 import { radFiles } from './light';
 import { startMcp, turn } from './mcp';
 import { startFiles } from './mcp-files';
+import { startUpdates } from './updates';
 import { shippedIn } from './pack';
 import { openWithBefore, openWithMallet, opensWith } from './assoc';
 import { readScript, scriptBytes } from './scripts';
@@ -298,9 +299,10 @@ else {
     ipcMain.on('zoom', (_e, k: number) => setZoom(k));
     ipcMain.on('pane', (_e, name: string, open: boolean, focus: boolean) => showPane(name, open, focus));
     ipcMain.on('close-now', () => { closing = true; stopCompile(); win?.close(); });
-    const mcp = startMcp(ipcMain, { win: () => win, data: data(), game: () => game, instance: (m, f) => handlers.readInstance(m, f) as Promise<MapFile | null> }); app.on('will-quit', () => { mcp.stop(); stopPublish(); });
+    const mcp = startMcp(ipcMain, { win: () => win, data: data(), game: () => game, instance: (m, f) => handlers.readInstance(m, f) as Promise<MapFile | null> }); app.on('will-quit', () => { mcp.stop(); stopPublish(); updates.stop(); });
+    const updates = startUpdates(ipcMain, { win: () => win, close: () => { closing = true; stopCompile(); win?.close(); }, wanted: () => { try { return JSON.parse(readFileSync(settingsFile(), 'utf8')).prefs?.updates !== false; } catch { return true; } } });
     startFiles(ipcMain, { game: () => game, project: () => project });
-    create();
+    create(); win!.on('session-end', () => updates.ending());
   });
   app.on('window-all-closed', () => app.quit());
 }

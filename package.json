@@ -6,9 +6,11 @@
   "private": true,
   "type": "module",
   "main": "dist/main.cjs",
+  "updates": "Areng14/mallet",
   "scripts": {
     "build": "node build.mjs",
     "start": "node build.mjs && electron .",
+    "pack": "node pack.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node tests/run.mjs"
   },

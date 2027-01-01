@@ -1,4 +1,5 @@
 /** Adds Mallet to the AI apps on this computer. Each one keeps its list of tools in a settings file of its own. */
+import { app } from 'electron';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -8,13 +9,15 @@ import { parse as toml } from 'smol-toml';
 import type { AiApp, AiState } from '../src/api';
 
 const PROGRAM = path.join(__dirname, 'mcp.cjs');
-export const COMMAND = `claude mcp add --scope user mallet -- node "${PROGRAM}"`;
+/** Packed, Mallet brings its own Node. */
+const OWN = app.isPackaged ? path.join(__dirname, 'mnode.exe') : null;
+export const COMMAND = `claude mcp add --scope user mallet -- ${OWN ? `"${OWN}"` : 'node'} "${PROGRAM}"`;
 type Obj = Record<string, any>;
 const plain = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
 const ours = (e: any) => plain(e) && Array.isArray(e.args) && e.args.some((a: unknown) => path.resolve(String(a)).toLowerCase() === PROGRAM.toLowerCase());
 const onPath = (names: string[], more: string[] = []) => [...(process.env.PATH ?? '').split(path.delimiter).filter(Boolean).flatMap((d) => names.map((n) => path.join(d.replace(/"/g, ''), n))), ...more].find((f) => existsSync(f));
 const home = (...p: string[]) => path.join(homedir(), ...p), roaming = (...p: string[]) => path.join(process.env.APPDATA || home('AppData', 'Roaming'), ...p), local = (...p: string[]) => path.join(process.env.LOCALAPPDATA || home('AppData', 'Local'), ...p);
-const node = () => { const n = onPath(['node.exe']); if (!n) throw new Error('Node was not found on this computer. Install it from nodejs.org, then try again.'); return n; };
+const node = () => { const n = OWN ?? onPath(['node.exe']); if (!n) throw new Error('Node was not found on this computer. Install it from nodejs.org, then try again.'); return n; };
 
 /** One settings file: where it is, the list in it, and anything our entry needs besides the command. */
 interface Place { file: string; list: string; extra?: Obj }
@@ -85,7 +88,7 @@ async function addToCode() {
     p.on('error', (e) => fail(e)); p.on('close', (c) => (c === 0 ? done() : fail(new Error(`Claude Code could not add Mallet${said.trim() ? `: ${said.trim().slice(0, 300)}` : '.'}`))));
   });
   if (saved()) await run(['mcp', 'remove', '--scope', 'user', 'mallet']);
-  await run(['mcp', 'add', '--scope', 'user', 'mallet', '--', 'node', PROGRAM]);
+  await run(['mcp', 'add', '--scope', 'user', 'mallet', '--', OWN ?? 'node', PROGRAM]);
   if (!ours(saved())) throw new Error('Claude Code did not keep the setting.');
 }
 

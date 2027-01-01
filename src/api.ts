@@ -29,7 +29,14 @@ export interface ProjectFile { path: string; size: number; time: number }
 export interface OpenProject { project: Project; files: ProjectFile[] }
 export interface Settings { game?: string; recent: string[]; [k: string]: unknown }
 export type Pane = 'props' | 'graph';
+/** How far an update is. `none` means this Mallet was not packed, so it is updated some other way. */
+export interface UpdateState { version: string; step: 'none' | 'idle' | 'checking' | 'latest' | 'loading' | 'ready'; /** The newer version. */ next?: string; /** How much is downloaded, from 0 to 1. */ part: number; problem?: string }
+
 export interface Api {
+  updates(): Promise<UpdateState>;
+  checkUpdates(): Promise<UpdateState>;
+  restartToUpdate(map: string | null): Promise<void>;
+  onUpdate(f: (s: UpdateState) => void): () => void;
   settings(): Promise<Settings>;
   saveSettings(s: Settings): Promise<void>;
   games(): Promise<Game[]>;

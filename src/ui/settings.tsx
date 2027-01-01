@@ -4,11 +4,12 @@ import { QUALITIES, type Quality } from '../view/quality';
 import type { Ui } from './commands';
 import { KeysPage } from './keys';
 import { AiPage } from '../mcp/ui';
+import { Updates } from './updates';
 import { Button, Num, Row, Select } from './kit';
 
 const PAGES = [['general', 'General'], ['camera', 'Camera'], ['editing', 'Editing'], ['view', 'Views'], ['keys', 'Shortcuts'], ['ai', 'AI apps']] as const;
 /** What each page changes, so that its reset button leaves the others alone. */
-const OWN: Record<typeof PAGES[number][0], (keyof Prefs)[]> = { general: ['theme', 'zoom', 'start', 'backup', 'kept'], camera: ['speed', 'look'], editing: ['turn', 'boxIn', 'snap', 'groups', 'children', 'lock', 'scaleLock', 'whole', 'texScale', 'lightScale'], view: ['shade', 'quality', 'previews', 'helpers', 'showLinks', 'showNotes', 'marker', 'grid3', 'showGrid', 'gridInk', 'names'], keys: ['keys'], ai: [] };
+const OWN: Record<typeof PAGES[number][0], (keyof Prefs)[]> = { general: ['theme', 'zoom', 'start', 'backup', 'kept', 'updates'], camera: ['speed', 'look'], editing: ['turn', 'boxIn', 'snap', 'groups', 'children', 'lock', 'scaleLock', 'whole', 'texScale', 'lightScale'], view: ['shade', 'quality', 'previews', 'helpers', 'showLinks', 'showNotes', 'marker', 'grid3', 'showGrid', 'gridInk', 'names'], keys: ['keys'], ai: [] };
 
 /** Whether Windows opens maps with Mallet. */
 function OpensWith({ ed }: { ed: Editor }) {
@@ -34,7 +35,8 @@ export function Settings({ ed, ui }: { ed: Editor; ui: Ui }) {
         <Row label="When Mallet opens" htmlFor="s-o"><Select id="s-o" value={p.start} options={[['empty', 'Start with an empty map'], ['last', 'Open the last map']]} onChange={(v) => ed.set('start', v as Prefs['start'])} /></Row>
         <Row label="Recovery copy" tip="Mallet keeps a copy of unsaved work and offers it back if it closes unexpectedly. Your map file is only changed when you save." htmlFor="s-b"><Select id="s-b" value={String(p.backup)} options={[['15', 'Every 15 seconds'], ['60', 'Every minute'], ['300', 'Every 5 minutes'], ['0', 'Off']]} onChange={(v) => ed.set('backup', +v)} /></Row>
         <Row label="Older versions" tip="Each save keeps the map as it was before. Besides these, the newest of each day stays for 30 days. File, Older versions brings one back." htmlFor="s-k"><Select id="s-k" value={String(p.kept)} options={[10, 20, 50, 100].map((n) => [String(n), `Keep the last ${n}`])} onChange={(v) => ed.set('kept', +v)} /></Row>
-        <OpensWith ed={ed} /></>}
+        <OpensWith ed={ed} />
+        <Updates ed={ed} ui={ui} /></>}
       {page === 'camera' && <>
         <Row label="Fly speed" tip="Map units a second. Scrolling while you fly changes it too." htmlFor="s-s"><Num id="s-s" value={p.speed} min={30} max={1500} step={30} onCommit={(v) => ed.set('speed', Math.round(v))} /></Row>
         <Row label="Speed with Shift" tip="How many times faster you fly while holding Shift." htmlFor="s-x"><Num id="s-x" value={k.boost} min={1} max={10} step={0.5} onCommit={(v) => look({ boost: v })} /></Row>
