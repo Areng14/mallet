@@ -584,11 +584,11 @@ class EntityTool implements Tool {
   /** The model to give the next prop placed. */
   model = '';
   /** The sound to give the next ambient_generic placed. */
-  sound = ''; /** The particle effect the next info_particle_system plays. */ effect = '';
+  sound = ''; /** The soundscape the next env_soundscape plays. */ scape = ''; /** The particle effect the next info_particle_system plays. */ effect = '';
   /** The last stop placed, when placing a path or a rope. */
   private last = 0;
   constructor(private ed: Editor) {}
-  leave() { this.last = 0; this.model = this.sound = this.effect = ''; }
+  leave() { this.last = 0; this.model = this.sound = this.scape = this.effect = ''; }
   docChanged() { if (this.last && !this.ed.doc.objects.has(this.last)) this.last = 0; }
   /** The key that points to the next stop, for things made of a chain of points. */
   private get next(): string | null { const c = this.ed.prefs.entClass.toLowerCase(); return /^path_(track|corner)/.test(c) ? 'target' : c === 'move_rope' || c === 'keyframe_rope' ? 'NextKey' : null; }
@@ -623,6 +623,7 @@ class EntityTool implements Tool {
     if (this.next) { this.chain(name, at, this.next); return; }
     let e = this.turned(model ? withKey(newEntity(defaultKeys(this.ed, name, at)), 'model', model) : newEntity(defaultKeys(this.ed, name, at)));
     if (this.sound && name.toLowerCase() === 'ambient_generic') e = withKey(e, 'message', this.sound);
+    if (this.scape && name.toLowerCase() === 'env_soundscape') e = withKey(e, 'soundscape', this.scape);
     if (this.effect && name.toLowerCase() === 'info_particle_system') e = withKey(withKey(e, 'effect_name', this.effect), 'start_active', '1');
     if (this.slope) { const n = this.slope, flat = withKey(e, 'angles', '0 0 0'), by = foot(this.ed, flat, 2, true) ?? 0; e = withKey(withKey(e, 'angles', vecStr(matToAngles(compose(tilted(n), anglesToMat(anglesOf(e)))))), 'origin', vecStr(add(at, mul(n, by)).map((v) => Math.round(v * 100) / 100) as Vec3)); }
     const on = this.side, by = on && foot(this.ed, e, on.ax, on.up); if (by) e = withKey(e, 'origin', vecStr(at.map((v, i) => (i === on.ax ? Math.round((v + (on.up ? by : -by)) * 100) / 100 : v)) as Vec3));

@@ -10,7 +10,7 @@ export interface ScriptFile { path: string; text: string; /** It came with the g
 export interface Game { id: string; name: string; root: string; bin: string; dir: string; fgd: string; exe: string | null; mapDir: string; /** The game this one is a mod of. It lives in Steam's sourcemods folder. */ modOf?: string }
 /** The words of each sound that has a caption, and the scenes of the game. */
 export interface Voices { captions: [string, string][]; scenes: [string, Scene][] }
-export interface OpenedGame { game: Game; /** HammerAddons is installed for it. */ addons?: boolean; /** The game's list of textures that give off light. */ rad: string[]; fgd: string; includes: Record<string, string>; materials: string[]; models: string[]; particles: string[]; sounds: string[]; /** The game's own scripts and scenes. */ scripts: string[]; scenes: string[]; soundScripts: string[] }
+export interface OpenedGame { game: Game; /** HammerAddons is installed for it. */ addons?: boolean; /** The game's list of textures that give off light. */ rad: string[]; fgd: string; includes: Record<string, string>; materials: string[]; models: string[]; particles: string[]; sounds: string[]; /** The game's own scripts and scenes. */ scripts: string[]; scenes: string[]; soundScripts: string[]; /** Files with soundscapes. */ scapeScripts: string[] }
 export interface MapFile { path: string; text: string }
 export interface MapOnDisk { path: string; /** How a map names it. */ file: string; size: number; time: number }
 /** A compiled map. `old` when the map was saved after it. */

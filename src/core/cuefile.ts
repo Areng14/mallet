@@ -23,6 +23,8 @@ export function openCues(s: string): CueText[] | null {
 const nl = (s: string) => (s.includes('\r\n') ? '\r\n' : '\n');
 /** From the start of its line to the end of it, when nothing else is there. */
 function line(s: string, from: number, to: number): [number, number] { let a = from, b = to; while (a > 0 && (s[a - 1] === ' ' || s[a - 1] === '\t')) a--; while (b < s.length && (s[b] === ' ' || s[b] === '\t')) b++; if ((a === 0 || s[a - 1] === '\n') && (b >= s.length || s[b] === '\n' || s[b] === '\r')) { if (s[b] === '\r') b++; if (s[b] === '\n') b++; return [a, b]; } return [from, to]; }
+/** The space before the settings a block already has. */
+const pad = (s: string, c: CueText) => { const v = c.values[0]; return (v && /(?:^|\n)([ \t]*)$/.exec(s.slice(0, v.from))?.[1]) || '\t'; };
 function insert(s: string, c: CueText, text: string): string {
   const last = Math.max(c.open, ...c.values.map((v) => v.to), ...c.wavesAt.map((w) => w[1])), e = s.indexOf('\n', last), at = e >= 0 && e < c.close ? e + 1 : -1, n = nl(s);
   return at < 0 ? s.slice(0, c.close).trimEnd() + n + text + n + s.slice(c.close) : s.slice(0, at) + text + n + s.slice(at);
@@ -31,12 +33,12 @@ function insert(s: string, c: CueText, text: string): string {
 export function setCue(s: string, i: number, key: string, value: string | null): string {
   const c = openCues(s)?.[i]; if (!c) return s; const v = c.values.find((x) => x.key.toLowerCase() === key.toLowerCase());
   if (value === null) { if (!v) return s; const [a, b] = line(s, v.from, v.to); return s.slice(0, a) + s.slice(b); }
-  return v ? s.slice(0, v.at[0]) + `"${clean(value)}"` + s.slice(v.at[1]) : insert(s, c, `\t"${key}"\t"${clean(value)}"`);
+  return v ? s.slice(0, v.at[0]) + `"${clean(value)}"` + s.slice(v.at[1]) : insert(s, c, `${pad(s, c)}"${key}"\t"${clean(value)}"`);
 }
 /** Changes which files a sound plays. With several, the game picks one each time. */
-export function setWaves(s: string, i: number, l: string[]): string {
-  const c = openCues(s)?.[i]; if (!c) return s; const n = nl(s), text = l.length === 1 ? `"wave"\t"${clean(l[0])}"` : `"rndwave"${n}\t{${n}${l.map((w) => `\t\t"wave"\t"${clean(w)}"${n}`).join('')}\t}`;
-  if (!c.wavesAt.length) return insert(s, c, '\t' + text); let out = s;
+export function setWaves(s: string, i: number, l: string[], /** Keeps a single file in a list as well. */ list = false): string {
+  const c = openCues(s)?.[i]; if (!c) return s; const n = nl(s), p = pad(s, c), text = l.length === 1 && !list ? `"wave"\t"${clean(l[0])}"` : `"rndwave"${n}${p}{${n}${l.map((w) => `${p}\t"wave"\t"${clean(w)}"${n}`).join('')}${p}}`;
+  if (!c.wavesAt.length) return insert(s, c, p + text); let out = s;
   c.wavesAt.slice(1).reverse().forEach(([a, b]) => { const [x, y] = line(out, a, b); out = out.slice(0, x) + out.slice(y); });
   const [a, b] = c.wavesAt[0]; return out.slice(0, a) + text + out.slice(b);
 }

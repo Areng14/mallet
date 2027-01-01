@@ -1,5 +1,6 @@
 import { type Cue, readADPCM, readCues, soundFile } from '../core/sound';
 import { type Scene, sceneFile, spoken } from '../core/scene';
+import { mixed, readScapes, type Scape } from '../core/scapefile';
 import { lengthOf, type Wave } from '../core/wave';
 
 /** Plays the game's sounds, by file or by the name of a script entry. One at a time. */
@@ -23,6 +24,24 @@ export class Sounds {
   files: string[] = []; /** The script each named sound is in. */ readonly from = new Map<string, string>();
   load(): Promise<void> {
     const mine = this.files; return (this.loading ??= Promise.all(mine.map((f) => window.api.read(f).then((b) => (b ? readCues(new TextDecoder(b[0] === 0xff && b[1] === 0xfe ? 'utf-16le' : 'latin1').decode(b)) : null)).catch(() => null))).then((l) => { l.forEach((m, i) => { if (m) for (const [k, c] of m) if (!this.cues.has(k)) { this.cues.set(k, c); this.from.set(k, mine[i]); } }); this.changed(); }));
+  }
+  /** Files with soundscapes, every soundscape by name, and the file each is in. */ scapeFiles: string[] = []; scapes = new Map<string, Scape>(); readonly scapeFrom = new Map<string, string>(); private scaping: Promise<void> | null = null;
+  openScapes(files: string[]) { this.scapeFiles = files; this.scapes = new Map(); this.scapeFrom.clear(); this.scaping = null; }
+  loadScapes(): Promise<void> {
+    const mine = this.scapeFiles; return (this.scaping ??= Promise.all(mine.map((f) => window.api.read(f).then((b) => (b ? readScapes(new TextDecoder(b[0] === 0xff && b[1] === 0xfe ? 'utf-16le' : 'latin1').decode(b)) : null)).catch(() => null))).then((l) => { if (mine !== this.scapeFiles) return; l.forEach((m, i) => { if (m) for (const [k, s] of m) if (!this.scapes.has(k)) { this.scapes.set(k, s); this.scapeFrom.set(k, mine[i]); } }); this.changed(); }));
+  }
+  /** Plays a whole soundscape until it is stopped. Where its sounds come from is left out, apart from those that come from all around. */
+  async playScape(key: string, name: string, /** Plays this instead of what the game knows by the name. */ given?: Scape): Promise<string | null> {
+    this.stop(); const mine = this.turn, over = () => mine !== this.turn, fail = (m: string) => { if (over()) return null; this.stop(); return m; }; this.playing = key; this.changed(); await this.loadScapes(); if (over()) return null;
+    const find = (n: string) => this.scapes.get(n.trim().toLowerCase()), s = given ?? find(name), lost: string[] = []; if (!s) return fail(`The game has no soundscape named ${name}.`);
+    const m = mixed(s, find, lost), ctx = (this.ctx ??= new AudioContext()), files = new Map<string, Promise<AudioBuffer | null>>(), file = (w: string) => { const f = soundFile(w); let p = files.get(f); if (!p) files.set(f, p = window.api.read('sound/' + f).then(async (b) => { const d = b && await this.decode(ctx, b); if (!d) lost.push(f); return d; }).catch(() => { lost.push(f); return null; })); return p; };
+    void ctx.resume(); if (!m.loops.length && !m.randoms.length) return fail(lost.length ? `${lost[0]} was not found in the game.` : 'This soundscape has nothing to play yet.');
+    const loops = await Promise.all(m.loops.map(async (l) => ({ l, buf: await file(l.wave) }))); if (over()) return null;
+    const out = ctx.createGain(); this.out = { g: out, own: 0.7 }; out.gain.value = 0.7 * this.loud; out.connect(ctx.destination);
+    const begin = (buf: AudioBuffer, volume: number, pitch: number, loop: boolean, side: number) => { const n = ctx.createBufferSource(), g = ctx.createGain(), q = ctx.createStereoPanner(); n.buffer = buf; n.loop = loop; n.playbackRate.value = Math.max(0.1, pitch / 100); g.gain.value = Math.min(1, volume); q.pan.value = side; n.connect(g).connect(q).connect(out); this.nodes.push(n); n.onended = () => { this.nodes = this.nodes.filter((x) => x !== n); }; n.start(); };
+    const pick = ([a, b]: [number, number]) => a + Math.random() * (b - a); for (const { l, buf } of loops) if (buf) begin(buf, l.volume, l.pitch, true, 0);
+    for (const r of m.randoms) { const again = () => { const t = window.setTimeout(() => { this.timers = this.timers.filter((x) => x !== t); if (over()) return; void file(r.waves[Math.floor(Math.random() * r.waves.length)]).then((buf) => { if (over()) return; if (buf) begin(buf, pick(r.volume), pick(r.pitch), false, r.around ? Math.random() * 1.6 - 0.8 : 0); again(); }); }, Math.max(0.2, pick(r.time)) * 1000); this.timers.push(t); }; again(); }
+    return lost.length ? `${lost[0]} was not found in the game.` : null;
   }
   stop() { this.turn++; this.playing = null; this.caption = null; this.timers.forEach(clearTimeout); this.timers = []; for (const n of this.nodes) { n.onended = null; try { n.stop(); } catch { /* not started yet */ } } this.nodes = []; if (this.node) { this.node.onended = null; try { this.node.stop(); } catch { /* never started */ } this.node = null; } this.changed(); }
   /** Returns what went wrong, or nothing. */

@@ -1,9 +1,10 @@
 import { lazy, memo, Suspense, useEffect, useRef, useState } from 'react';
 import { Captions, FilePlus2, FolderInput, FolderPlus, Hammer, MoreHorizontal, PackageOpen, Search } from 'lucide-react';
 import { packCaptions, readCaptions } from '../core/captions';
-import { isCues } from '../view/library';
+import { isCues, isScapes } from '../view/library';
 import { EffectPage } from './effectpage';
 import { PackagePage } from './packagepage';
+import { ScapePage } from './scapepage';
 import { CuePage, SoundPage } from './soundpage';
 import { Doc } from '../core/doc';
 import { withKey } from '../core/model';
@@ -36,7 +37,7 @@ export async function exportProject(ed: Editor) { try { await ed.project.flush()
 
 export async function exportPackage(ed: Editor) { try { await ed.project.flush(); const f = await window.api.makePackage(); if (f) ed.say(`Saved ${f.split(/[\\/]/).pop()}.`, false, { name: 'Show in folder', run: () => void window.api.reveal(f) }); } catch (e) { ed.say('The package was not made: ' + plain(e), true); } }
 /** The kinds of files that can be started from nothing besides scripts, materials and models. */
-export const newItems = (ed: Editor, ui: Ui) => ([['sound', 'New sound…'], ['cues', 'New sound script…'], ['effect', 'New effect file…']] as const).map(([kind, name]) => ({ name, off: !ed.game, run: () => ui.open({ id: 'makefile', arg: { kind } }) }));
+export const newItems = (ed: Editor, ui: Ui) => ([['sound', 'New sound…'], ['cues', 'New sound script…'], ['scapes', 'New soundscapes…'], ['effect', 'New effect file…']] as const).map(([kind, name]) => ({ name, off: !ed.game, run: () => ui.open({ id: 'makefile', arg: { kind } }) }));
 /** The project's maps and everything made for them. */
 export function Files({ ed, ui }: { ed: Editor; ui: Ui }) {
   const p = ed.project, q = p.query, [more, setMore] = useState(false), [row, setRow] = useState<string | null>(null), input = useRef<HTMLInputElement>(null);
@@ -64,7 +65,7 @@ const Page = memo(function Page({ ed, path, text, spot, turn, info, locked, fron
 });
 /** Each kind of game file has a page, and the rest are shown as text. */
 function GamePage(p: React.ComponentProps<typeof AssetPage>) {
-  if (/\.(wav|mp3)$/i.test(p.path)) return <SoundPage {...p} />; if (/\.pcf$/i.test(p.path)) return <EffectPage {...p} />; if (isCues(p.path)) return <CuePage {...p} />;
+  if (/\.(wav|mp3)$/i.test(p.path)) return <SoundPage {...p} />; if (/\.pcf$/i.test(p.path)) return <EffectPage {...p} />; if (isCues(p.path)) return <CuePage {...p} />; if (isScapes(p.path)) return <ScapePage {...p} />;
   return /\.(txt|res)$/i.test(p.path) ? p.text === null ? null : <ScriptPage ed={p.ed} path={p.path} text={p.text} turn={p.turn} info={p.ed.project.all} locked={p.locked} front={p.front} /> : <AssetPage {...p} />;
 }
 /** Scripts bring their own tools, which the code editor carries out. */

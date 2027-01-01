@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, Compass, Crosshair, Eraser, Eye, FileCode2, SquareDashedMousePointer, Folder, LocateFixed, Play, Plus, Search, Square, Trash2 } from 'lucide-react';
+import { ArrowRight, Compass, Crosshair, Eraser, Eye, FileCode2, SquareDashedMousePointer, Folder, LocateFixed, Pencil, Play, Plus, Search, Square, Trash2 } from 'lucide-react';
 import type { Prop } from '../core/fgd';
 import { isBrushClass } from '../core/fgd';
 import { add, boxSize, mul, type Vec3, COMPASS, compass, parseVec } from '../core/math';
@@ -23,6 +23,7 @@ import { cleanName, groupOf, nameOfGroup, planNames, renameGroup } from '../core
 import { renameTarget } from '../core/io';
 import { isTube, vactubePath } from '../core/vactube';
 import { Graph } from './graph';
+import { editScape } from './scapepage';
 import { scriptKey } from '../script/check';
 import { gatesOf, hiddenIn, type Kind, kindsFor, setKind } from '../core/gates';
 import { into, PickButton } from './links';
@@ -87,10 +88,10 @@ function NoteText({ ed, e }: { ed: Editor; e: Entity }) {
 function Size({ ed }: { ed: Editor }) { const s = boxSize(ed.bounds(ed.doc.selection)).map((v) => Math.round(v * 100) / 100); return <div className="facts"><span>Width<b>{s[0]}</b></span><span>Depth<b>{s[1]}</b></span><span>Height<b>{s[2]}</b></span></div>; }
 
 /** Plays a sound from the game's files, and stops it when the entity is left. */
-function PlayButton({ ed, name }: { ed: Editor; name: string }) {
+function PlayButton({ ed, name, scape }: { ed: Editor; name: string; /** It names a soundscape. */ scape?: boolean }) {
   const a = ed.lib.audio, on = !!name && a.playing === name;
   useEffect(() => () => { if (a.playing === name) a.stop(); }, [name]);
-  return <IconButton icon={on ? Square : Play} label={on ? 'Stop' : 'Play'} disabled={!name} onClick={() => { if (on) a.stop(); else void a.play(name).then((m) => { if (m) ed.say(m, true); }); }} />;
+  return <IconButton icon={on ? Square : Play} label={on ? 'Stop' : 'Play'} disabled={!name} onClick={() => { if (on) a.stop(); else void (scape ? a.playScape(name, name) : a.play(name)).then((m) => { if (m) ed.say(m, true); }); }} />;
 }
 const VISTIP = 'Visgroups are named sets of objects you can hide together from the Outline.';
 /** Which visgroups the selection belongs to. */
@@ -287,6 +288,10 @@ function FileRow({ ed, id, v, mixed, onCommit }: { ed: Editor; id: string; v: st
   return <><Field id={id} value={v} mixed={mixed} onCommit={onCommit} /><IconButton icon={Folder} label="Browse maps" onClick={() => void browse()} /></>;
 }
 function EffectField({ ed, ui, id, v, mixed, onCommit }: { ed: Editor; ui: Ui; id: string; v: string; mixed: boolean; onCommit(v: string): void }) { useEffect(() => { ed.particles.list(); }, []); return <><Combo id={id} value={v} mixed={mixed} options={() => ed.particles.list()} onCommit={onCommit} /><IconButton icon={Folder} label="Browse effects" onClick={() => ui.open({ id: 'effects', arg: { value: v, onPick: onCommit } })} /></>; }
+function ScapeField({ ed, id, p, v, mixed, onCommit }: { ed: Editor; id: string; p: Prop; v: string; mixed: boolean; onCommit(v: string): void }) {
+  const a = ed.lib.audio, none = mixed || !v || /^nothing$/i.test(v); useEffect(() => { void a.loadScapes(); }, []);
+  return <><Combo id={id} value={v} mixed={mixed} options={() => (a.scapes.size ? [...a.scapes.values()].map((s) => s.name).sort() : p.choices!.map((x) => x.value))} onCommit={onCommit} /><IconButton icon={Pencil} label="Edit the soundscape" disabled={none} onClick={() => void editScape(ed, v)} /><PlayButton ed={ed} name={none ? '' : v} scape /></>;
+}
 /** What an instance asks for, by its own names, instead of numbered slots. */
 function parms(ed: Editor, es: Entity[], save: Save) {
   const file = same(es.map((e) => (classOf(e) === 'func_instance' ? keyOf(e, 'file') ?? '' : ''))), data = file ? ed.lib.instance(ed.path, file) : null, l = data ? parmsOf(data) : [];
@@ -306,7 +311,8 @@ function PropRow({ ed, ui, p, value, mixed, onCommit }: { ed: Editor; ui: Ui; p:
   const ext = p.type === 'sprite' && (/\.vmt$/i.test(p.def) || /\.vmt$/i.test(v) || p.name.toLowerCase() === 'model');
   const pick = (dialog: 'models' | 'materials') => ui.open({ id: dialog, arg: { value: dialog === 'materials' ? v.replace(/\\/g, '/').replace(/^materials\//i, '').replace(/\.vmt$/i, '') : v, onPick: (m: string) => onCommit(ext && dialog === 'materials' ? m + '.vmt' : m) } });
   let c;
-  if (p.choices && p.type !== 'flags') {
+  if (p.choices && p.name.toLowerCase() === 'soundscape') c = <ScapeField ed={ed} id={id} p={p} v={v} mixed={mixed} onCommit={onCommit} />;
+  else if (p.choices && p.type !== 'flags') {
     // Yes/No style lists are fixed; longer ones may still take a typed value.
     c = <Choice id={id} p={p} value={v} mixed={mixed} onCommit={onCommit} />;
   } else if (p.type === 'boolean') c = <Select id={id} value={mixed ? '' : v || '0'} options={[['0', 'No'], ['1', 'Yes']]} onChange={onCommit} />;
