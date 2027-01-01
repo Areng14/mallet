@@ -6,6 +6,7 @@ import { gatesOf, hiddenIn } from '../core/gates';
 import type { CompilePrefs, Preset } from '../core/expert';
 import { allLinks, targetsOf } from '../core/io';
 import type { Output } from '../core/model';
+import { sceneFile } from '../core/scene';
 import { boundsOf, Doc, type DocEvent, isPoint, originOf } from '../core/doc';
 import { dispPoints, dispTris } from '../core/disp';
 import { norm, add, applyInvT, applyPoint, dist, type Box, type Mat, mul, dot, sub, cross, len, parseVec, type Vec3, boxCenter, boxCorners, boxSize, aimOf, compass } from '../core/math';
@@ -185,7 +186,9 @@ export class Editor {
   get fileName() { return this.path ? this.path.split(/[\\/]/).pop()! : this.sheet.name ?? 'Untitled'; }
   title() { window.api.setTitle(`${this.doc.dirty ? '*' : ''}${this.fileName} - Mallet`, this.doc.dirty); }
   check() {
-    this.problems = findProblems(this.doc, { fgd: this.lib.fgd, hasMaterial: (n) => this.lib.hasMaterial(n), hasModel: (n) => this.lib.hasModel(n), missingInstance: (f) => this.lib.instance(this.path, f) === null, paintsInside: (f) => !!f && !!this.lib.instance(this.path, f)?.objects.some(paints), madeFor: (m) => this.lib.model(m)?.made });
+    this.problems = findProblems(this.doc, { fgd: this.lib.fgd, hasMaterial: (n) => this.lib.hasMaterial(n), hasModel: (n) => this.lib.hasModel(n), missingInstance: (f) => this.lib.instance(this.path, f) === null, paintsInside: (f) => !!f && !!this.lib.instance(this.path, f)?.objects.some(paints), madeFor: (m) => this.lib.model(m)?.made,
+      scene: (f) => { const a = this.lib.audio; if (!a.heard) { const g = this.lib.game; void Promise.all([a.load(), a.voices()]).then(() => { if (a.heard && this.lib.game === g) this.check(); }); return undefined; } const s = a.scenes.get(sceneFile(f)); return s ? { actors: s.actors, lines: s.lines.length, heard: s.lines.filter((l) => a.cues.has(l.sound.toLowerCase())).length } : null; },
+      namedInside: (n) => [...this.doc.entities()].some((e) => /^func_instance$/i.test(classOf(e)) && !!this.lib.instance(this.path, keyOf(e, 'file') ?? '')?.objects.some((o) => o.kind === 'entity' && keyOf(o, 'targetname')?.toLowerCase() === n.toLowerCase())) });
     this.limits = limitsOf(this.doc.objects.values(), (f) => this.lib.instance(this.path, f), this.strata);
     for (const l of this.limits) if (part(l) >= 0.9) this.problems.unshift({ level: part(l) > 1 ? 'error' : 'warning', text: `${part(l) > 1 ? 'Over' : 'Close to'} the limit for ${l.name.toLowerCase()}: ${l.used.toLocaleString()} of ${l.max.toLocaleString()}.`, uids: [] });
     try { this.problems = [...this.project.problems(), ...this.problems].sort((a, b) => +(b.level === 'error') - +(a.level === 'error')); } catch (e) { console.error('Scripts were not checked', e); }

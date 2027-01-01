@@ -93,7 +93,7 @@ export const texPath = (s: string) => s.replace(/\\/g, '/').replace(/\/+/g, '/')
 /** Blocks that count on a computer of today, most important first. One that starts with _ has the shader's name before it. */
 const FOR_US = ['_hdr_dx9', 'hdr_dx9', 'hdr', '_dx9', 'dx9', 'gpu>=3', 'gpu>=2', 'gpu>=1', '>=dx90_20b', '>=dx90'];
 /** Whether a condition before a key holds. Null when it is not one we know. */
-const meant = (c: string): boolean | null => { const not = c[0] === '!', n = not ? c.slice(1) : c, v = /^(srgb|srgb_pc|hdr|gpu>=[0-3])$/.test(n) ? true : /^(360|x360|sonyps3|ps3|gameconsole|srgb_gameconsole|lowfill|ldr|gpu<[0-3])$/.test(n) ? false : null; return v === null ? null : v !== not; };
+export const meant = (c: string): boolean | null => { const not = c[0] === '!', n = not ? c.slice(1) : c, v = /^(srgb|srgb_pc|hdr|gpu>=[0-3])$/.test(n) ? true : /^(360|x360|sonyps3|ps3|gameconsole|srgb_gameconsole|lowfill|ldr|gpu<[0-3])$/.test(n) ? false : null; return v === null ? null : v !== not; };
 /** Energy fields and water have their own ways to move. */
 const wetless = (shader: string) => !/^(water|solidenergy|refract)/.test(shader);
 /** Reads a material, following `patch` includes. */

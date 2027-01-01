@@ -5,7 +5,7 @@ import { mountsOf } from './games';
 import { Vpk } from './vpk';
 
 type Where = { vpk: Vpk; key: string } | { file: string };
-const WANT = /^(materials|models|sound|scripts|resource|particles)$/i;
+const WANT = /^(materials|models|sound|scripts|resource|particles|scenes)$/i;
 
 /** All of a game's mounted files as one case-insensitive tree. Earlier mounts win. */
 export class Content {
@@ -41,6 +41,10 @@ export class Content {
     const k = p.toLowerCase().replace(/\\/g, '/').replace(/\/+/g, '/'), mine = this.own.get(k), from = this.packed.get(k), w = mine ? { file: mine } : this.files.get(k) ?? (from ? { file: from } : undefined);
     if (!w) return null;
     try { return 'file' in w ? await fs.readFile(w.file) : await w.vpk.read(w.vpk.files.get(w.key)!); } catch (e) { console.error('Read failed', p, e); return null; }
+  }
+  /** Every copy of a file, the one that wins first. The game adds some lists together, such as captions. */
+  async copies(p: string): Promise<Buffer[]> {
+    const l = await Promise.all([this.own.get(p), ...this.mounts].map(async (m, i) => { try { return !m ? null : typeof m !== 'string' ? (m.files.has(p) ? await m.read(m.files.get(p)!) : null) : await fs.readFile(i ? path.join(m, p) : m); } catch { return null; } })); return l.filter((b): b is Buffer => !!b);
   }
   /** Names under a folder with an extension, without either. */
   list(folder: string, ext: string): string[] {

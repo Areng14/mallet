@@ -256,7 +256,7 @@ export async function findAssets(b: Bsp, map: string, fs: Files, fgd?: Fgd): Pro
       return ok;
     }
     if (kind === 'script') { let ok = true; for (const n of s.split(/\s+/)) { const q = under('scripts/vscripts/', tidy(n)); ok = !!await take(/\.[a-z]+$/.test(q) ? q : q + '.nut', by, need) && ok; } return ok; }
-    if (kind === 'scene') { const from = await take(p, by, false); if (from === 'custom') notes.add(`${p} may not play for other players, because the game normally reads scenes from one file, scenes.image.`); if (from) return true; if (need && !await compiledScene(p)) miss(p, by); return false; }
+    if (kind === 'scene') { const from = await take(p, by, false); if (from === 'custom') notes.add(`${p} will not play, because the game only plays its own scenes. Use an ambient_generic for your own voice lines.`); if (from) return true; if (need && !await compiledScene(p)) miss(p, by); return false; }
     if (kind === 'movie') {
       // The setting may only hold a folder, for scripts to choose from.
       if (/[\\/]$/.test(s) || p === 'media') return false;

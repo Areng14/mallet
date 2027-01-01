@@ -4,7 +4,10 @@ import { existsSync, type FSWatcher, promises as fs, readFileSync, watch } from 
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { keepVersion, readVersion, versions } from './versions';
-import type { Asset, CompileEvent, CompileJob, Game, MapFile, OpenedGame, OpenProject, Project, ProjectFile, Recovery, Settings } from '../src/api';
+import type { Asset, CompileEvent, CompileJob, Game, MapFile, OpenedGame, OpenProject, Project, ProjectFile, Recovery, Settings, Voices } from '../src/api';
+import { readCaptions } from '../src/core/captions';
+import { readScene } from '../src/core/scene';
+import { readText } from '../src/core/textfile';
 import { addonsOf, stopCompile } from './compile';
 import { make } from './play';
 import { canPublish, compiledOf, publish, stopPublish, workshopItems } from './publish';
@@ -87,6 +90,12 @@ const handlers: Record<string, (...a: any[]) => unknown> = {
     const includes: Record<string, string> = {}, dir = path.dirname(g.fgd);
     for (const d of [g.bin, path.join(g.root, 'bin'), dir]) for (const f of await fs.readdir(d).catch(() => [])) if (/\.fgd$/i.test(f)) includes[f.toLowerCase()] = await fs.readFile(path.join(d, f), 'latin1');
     return { game: g, addons: !!addonsOf(g), rad: await radFiles(g, '', [], undefined, next), fgd: await fs.readFile(g.fgd, 'latin1'), includes, materials: next.list('materials/', '.vmt'), models: next.list('models/', '.mdl'), particles: next.list('particles/', '.pcf'), scripts: next.list('scripts/vscripts/', '.nut'), scenes: next.list('scenes/', '.vcd').map((x) => (x.startsWith('scenes/') ? x : 'scenes/' + x + (x.endsWith('.vcd') ? '' : '.vcd'))), sounds: [...next.list('sound/', '.wav').map((s) => s + '.wav'), ...next.list('sound/', '.mp3').map((s) => s + '.mp3')], soundScripts: next.list('scripts/', '.txt').filter((s) => /^(game_sounds|level_sounds|npc_sounds|vo_|.*_sounds)/.test(s) && !/manifest$/.test(s)).map((s) => `scripts/${s}.txt`) };
+  },
+  voices: async (): Promise<Voices> => {
+    const c = content; if (!c) return { captions: [], scenes: [] }; const words = new Map<string, string>(), names = c.list('scenes/', '.vcd'), scenes: Voices['scenes'] = [];
+    for (const f of ['resource/subtitles_english.txt', 'resource/closecaption_english.txt']) for (const b of await c.copies(f)) try { for (const [k, v] of readCaptions(readText(b).text)) if (!words.has(k.toLowerCase())) words.set(k.toLowerCase(), v); } catch { /* not a list of captions */ }
+    for (let i = 0; i < names.length; i += 64) for (const [f, b] of await Promise.all(names.slice(i, i + 64).map(async (n) => [`scenes/${n}.vcd`, await c.read(`scenes/${n}.vcd`)] as const))) if (b) scenes.push([f, readScene(b.toString('latin1'))]);
+    return { captions: [...words], scenes };
   },
   // Compiled maps come and go while Mallet runs, so they are not in the list of the game's files.
   read: async (p: string) => (game && /^maps\/[^\\/:]+\.bsp$/i.test(p) ? await fs.readFile(path.join(game.dir, p)).catch(() => null) : null) ?? await content?.read(p) ?? await fromPackages(p.toLowerCase().replace(/\\/g, '/')),

@@ -40,7 +40,7 @@ export const addChild = (f: Dmx, i: number, to: number): Dmx => setRefs({ ...f, 
 export const freeEffect = (f: Dmx, want: string) => { const has = new Set(f.els.filter((e) => e.type === SYSTEM).map((e) => low(e.name))); let n = want; for (let k = 2; has.has(low(n)); k++) n = `${want}_${k}`; return n; };
 const join = (f: Dmx, i: number) => { const key = attr(f.els[0], 'particleSystemDefinitions')?.key ?? 'particleSystemDefinitions'; return setRefs(f, 0, key, [...refs(f.els[0], key), i]); };
 /** Adds an effect that already shows something: soft puffs that rise and fade. */
-export function addEffect(f: Dmx, name: string, material = 'particle/particle_smokegrenade1'): { file: Dmx; at: number } {
+export function addEffect(f: Dmx, name: string, material = 'particle/particle_smokegrenade_sc'): { file: Dmx; at: number } {
   const at = f.els.length, e: DEl = { type: SYSTEM, name, id: fresh(), at: [{ key: 'max_particles', kind: 2, value: 100 }, { key: 'material', kind: 5, value: material.replace(/\//g, '\\') + '.vmt' }] }; let g = join({ ...f, els: [...f.els, e] }, at);
   const put = (l: List, n: string, ...s: Setting[]) => { g = addPart(g, at, l, n, s); };
   put('emitters', 'emit_continuously', ['emission_rate', 3, 20]); put('initializers', 'Lifetime Random', ['lifetime_min', 3, 1], ['lifetime_max', 3, 2]); put('initializers', 'Position Within Sphere Random', ['distance_max', 3, 4], ['speed_in_local_coordinate_system_min', 10, [0, 0, 16]], ['speed_in_local_coordinate_system_max', 10, [0, 0, 32]]); put('initializers', 'Radius Random', ['radius_min', 3, 4], ['radius_max', 3, 8]); put('initializers', 'Color Random', ['color1', 8, [255, 255, 255, 255]], ['color2', 8, [200, 200, 200, 255]]); put('initializers', 'Rotation Random');

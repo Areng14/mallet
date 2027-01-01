@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { anglesOf, type Doc, originOf } from '../core/doc';
 import { parseKV } from '../core/kv';
+import { meant } from '../core/vmt';
 import { anglesToMat, applyPoint, applyVec, compose, IDENT, type Mat, translation, type Vec3 } from '../core/math';
 import { classOf, type Entity, keyOf, type Solid } from '../core/model';
 import { type Effects, indexEffects, type POp, type PSystem, readManifest, readSheet, type Sheet } from '../core/pcf';
@@ -453,7 +454,7 @@ class Sheaf {
   private async load(lib: Library) {
     const m = lib.material(this.name); await m.ready; const v = m.vmt; let u = this.mat.uniforms;
     if (!v || m.state !== 'ok' || /water/.test(v.shader)) { this.state = 'none'; return; }
-    const at = new Map<string, string>(), eat = async (text: string, depth: number) => { const b = parseKV(text).find((k) => k.kids); for (const k of b?.kids ?? []) if (k.value !== undefined && !/[?]/.test(k.key) && !at.has(k.key.toLowerCase())) at.set(k.key.toLowerCase(), k.value); else if (k.kids && /^(insert|replace)$/i.test(k.key)) for (const q of k.kids) if (q.value !== undefined) at.set(q.key.toLowerCase(), q.value); const inc = b?.key.toLowerCase() === 'patch' && depth < 4 ? at.get('include') : undefined; if (inc) { at.delete('include'); const t = await window.api.read('materials/' + matKey(inc) + '.vmt'); if (t) await eat(new TextDecoder('latin1').decode(t), depth + 1); } };
+    const at = new Map<string, string>(), eat = async (text: string, depth: number) => { const b = parseKV(text).find((k) => k.kids); for (const k of b?.kids ?? []) if (k.value !== undefined) { const key = k.key.toLowerCase(), q = key.lastIndexOf('?'); if (q < 0 ? !at.has(key) : meant(key.slice(0, q))) at.set(key.slice(q + 1), k.value); } else if (k.kids && /^(insert|replace)$/i.test(k.key)) for (const q of k.kids) if (q.value !== undefined) at.set(q.key.toLowerCase(), q.value); const inc = b?.key.toLowerCase() === 'patch' && depth < 4 ? at.get('include') : undefined; if (inc) { at.delete('include'); const t = await window.api.read('materials/' + matKey(inc) + '.vmt'); if (t) await eat(new TextDecoder('latin1').decode(t), depth + 1); } };
     const src = await window.api.read('materials/' + this.name + '.vmt'); if (src) await eat(new TextDecoder('latin1').decode(src), 0);
     const n = (k: string, d: number) => { const x = parseFloat(at.get(k) ?? ''); return Number.isFinite(x) ? x : d; };
     this.card = v.shader.startsWith('spritecard');
