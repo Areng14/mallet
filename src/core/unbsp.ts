@@ -63,8 +63,10 @@ export function openBSP(file: Uint8Array): Opened {
     let l = sides.slice(q.firstside, q.firstside + q.numsides).filter((s) => !s.bevel), ps: Plane[] = l.map((s) => ({ n: P[s.planenum].normal, d: P[s.planenum].dist + dot(P[s.planenum].normal, at) })), polys = cut(ps);
     // Planes added for the game's collision only touch an edge. Not all of them are marked.
     const real = polys.map((p) => broad(p)); if (real.includes(false)) { l = l.filter((_, j) => real[j]); ps = ps.filter((_, j) => real[j]); polys = cut(ps); }
+    // Valve's compiler leaves any texture on sides nobody sees. A clip one there would turn a wall into something that no longer closes the map.
+    const wall = (q.contents & CONTENTS.solid) !== 0 && !(q.contents & (CONTENTS.playerclip | CONTENTS.monsterclip)) && owner[i] === 0, seen = (pts: [Vec3, Vec3, Vec3], t: number): Side => { const s = look(pts, t, at); return wall && /^TOOLS\/TOOLS(\w*CLIP\w*|TRIGGER|HINT|SKIP|ORIGIN|AREAPORTAL)$/.test(s.material) ? noDraw(pts) : s; };
     const made: { side: Side; s: (typeof l)[number]; poly: Vec3[]; n: Vec3 }[] = [];
-    const build = (tidy: (x: number) => number) => { made.length = 0; l.forEach((s, j) => { const poly = clean(polys[j].map((p) => p.map(tidy) as Vec3)); if (poly.length < 3) return; made.push({ side: { ...straight(look(planePoints(poly), s.texinfo, at), ps[j].n), id: ++id }, s, poly, n: ps[j].n }); }); return makeSolid(made.map((m) => m.side)); };
+    const build = (tidy: (x: number) => number) => { made.length = 0; l.forEach((s, j) => { const poly = clean(polys[j].map((p) => p.map(tidy) as Vec3)); if (poly.length < 3) return; const pts = planePoints(poly); made.push({ side: { ...straight(seen(level(ps[j].n) || pts.every((p) => p.every(Number.isInteger) && Math.abs(dot(p, ps[j].n) - ps[j].d) < 5e-3) ? pts : far(ps[j], poly), s.texinfo), ps[j].n), id: ++id }, s, poly, n: ps[j].n }); }); return makeSolid(made.map((m) => m.side)); };
     let solid = build(near); if (!geoOf(solid).valid) solid = build((x) => x); if (!geoOf(solid).valid) { const s = hullSolid(welded(polys.flat()), solid); if (!s) { broken++; return; } solid = { ...s, sides: s.sides.map((x) => ({ ...x, id: ++id })) }; made.length = 0; geoOf(solid).faces.forEach((poly, j) => { const n = geoOf(solid).planes[j].n, k = ps.reduce((a, p, m) => (dot(p.n, n) > dot(ps[a].n, n) ? m : a), 0); made.push({ side: solid.sides[j], s: l[k], poly, n }); }); }
     solids.set(i, solid); for (const m of made) { const r = { plane: m.s.planenum, texinfo: m.s.texinfo, side: m.side, poly: m.poly, n: m.n }, k = byPlane.get(r.plane); if (k) k.push(r); else byPlane.set(r.plane, [r]); }
   });
@@ -119,6 +121,10 @@ export function openBSP(file: Uint8Array): Opened {
   return { data: { objects, meta: { ...meta, world: [...w.keys.filter(([k]) => !/^(world_m(ins|axs)|mapversion)$/i.test(k)), ...meta.world.filter(([k]) => !have.has(k))], worldOutputs: w.outputs } }, files: pak.filter((f) => !MADE.test(f.name)), lost: [...new Set(lost)] };
 }
 const near6 = (x: number) => { const r = Math.round(x * 1e6) / 1e6, s = Math.round(r * 1e4) / 1e4; return (Math.abs(s - r) < 2e-5 ? s : r) + 0; };
+/** Runs along the grid. */
+const level = (n: Vec3) => n.filter((x) => Math.abs(x) > 1e-5).length < 2;
+/** Three points wide apart on a slope. Its corners are rounded when saved, which would tilt a small side enough to leave a gap beside the next brush. */
+const far = (p: Plane, poly: Vec3[]): [Vec3, Vec3, Vec3] => { const c = mul(poly.reduce(add, [0, 0, 0] as Vec3), 1 / poly.length), at = add(c, mul(p.n, p.d - dot(c, p.n))), u = worldAxes(p.n)[0], a = cross(p.n, u), b = cross(a, p.n), go = (v: Vec3) => add(at, mul(v, 512 / len(v))); return [go(b), at, go(a)]; };
 const geoNormal = (p: [Vec3, Vec3, Vec3]): Vec3 => cross(sub(p[0], p[1]), sub(p[2], p[1]));
 /** Whether a face is more than a line. */
 const broad = (l: Vec3[]) => { if (l.length < 3) return false; let area: Vec3 = [0, 0, 0], long = 0; for (let i = 1; i < l.length; i++) { long = Math.max(long, len(sub(l[i], l[0]))); if (i > 1) area = add(area, cross(sub(l[i - 1], l[0]), sub(l[i], l[0]))); } return len(area) > 0.06 * long; };

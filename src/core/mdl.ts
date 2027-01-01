@@ -51,13 +51,15 @@ export function readMDL(mdl: Uint8Array, vvd: Uint8Array | null, vtx: Uint8Array
     for (let k = 0; k < I(mo + 72); k++) {
       const me = mo + I(mo + 76) + k * 116, voff = I(me + 12), xme = xl + X(xl + 4) + k * 9;
       const ng = X(xme), g0 = xme + X(xme + 4), gs = groupSize(g0, ng);
-      const pos: number[] = [], nor: number[] = [], uv: number[] = [], index: number[] = [], sp: number[] = [], sn: number[] = [], sb: number[] = [], sw: number[] = [];
+      const pos: number[] = [], nor: number[] = [], uv: number[] = [], index: number[] = [], sp: number[] = [], sn: number[] = [], sb: number[] = [], sw: number[] = [], bad = new Set<number>();
       for (let g = 0; g < ng; g++) {
         const o = g0 + g * gs, nv = X(o), vo = o + X(o + 4), ni = X(o + 8), io = o + X(o + 12), base = pos.length / 3;
         for (let i = 0; i < nv; i++) {
           const q = vat + map[vbase + voff + x.getUint16(vo + i * 9 + 4, true)] * 48;
           if (q + 48 > vvd.length) { pos.push(0, 0, 0); nor.push(0, 0, 1); uv.push(0, 0); continue; }
           const P = [d.getFloat32(q + 16, true), d.getFloat32(q + 20, true), d.getFloat32(q + 24, true)], N = [d.getFloat32(q + 28, true), d.getFloat32(q + 32, true), d.getFloat32(q + 36, true)];
+          // Some of the game's own models have points that are nowhere. Triangles there are never seen.
+          if (!Number.isFinite(P[0] + P[1] + P[2])) { bad.add(pos.length / 3); P.fill(0); }
           if (posed) for (let w = 0; w < 3; w++) { sp.push(P[w]); sn.push(N[w]); sb.push(d.getUint8(q + 12 + w)); sw.push(w < d.getUint8(q + 15) ? d.getFloat32(q + w * 4, true) : 0); }
           if (pose) {
             const a = [0, 0, 0], b = [0, 0, 0];
@@ -67,8 +69,10 @@ export function readMDL(mdl: Uint8Array, vvd: Uint8Array | null, vtx: Uint8Array
           uv.push(d.getFloat32(q + 40, true), d.getFloat32(q + 44, true));
         }
         // Source winds triangles clockwise.
-        for (let i = 0; i + 2 < ni; i += 3) index.push(base + x.getUint16(io + i * 2, true), base + x.getUint16(io + i * 2 + 4, true), base + x.getUint16(io + i * 2 + 2, true));
+        for (let i = 0; i + 2 < ni; i += 3) { const t = [0, 4, 2].map((k) => base + x.getUint16(io + i * 2 + k, true)); if (!bad.size || !t.some((k) => bad.has(k))) index.push(...t); }
       }
+      // Kept out of the model's size as well.
+      for (const i of bad) { const o = [...Array(pos.length / 3).keys()].find((k) => !bad.has(k)); if (o !== undefined) for (let c = 0; c < 3; c++) pos[i * 3 + c] = pos[o * 3 + c]; }
       if (index.length) form.meshes.push({ material: I(me), pos: new Float32Array(pos), nor: new Float32Array(nor), uv: new Float32Array(uv), index: new Uint32Array(index), ...(posed ? { skin: { pos: new Float32Array(sp), nor: new Float32Array(sn), bone: new Uint8Array(sb), weight: new Float32Array(sw) } } : {}) });
     }
     }

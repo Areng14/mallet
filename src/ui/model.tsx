@@ -21,7 +21,7 @@ import { Preview } from './preview';
 const last = (s: string) => s.split('/').pop()!;
 async function filesFor(name: string) {
   const rd = (e: string) => window.api.read(`models/${name}${e}`), mdl = await rd('.mdl'); if (!mdl) throw new Error('The model is missing.');
-  const { ani } = filesOf(mdl), [vvd, a, b, phy, an] = await Promise.all([rd('.vvd'), rd('.dx90.vtx'), rd('.vtx'), rd('.phy'), ani ? window.api.read(ani.toLowerCase().replace(/\\/g, '/')) : null]); return { main: { mdl, ani: an } as AnimFile, vvd, vtx: a ?? b, phy };
+  const { ani } = filesOf(mdl), [vvd, a, b, phy, an] = await Promise.all([rd('.vvd'), rd('.dx90.vtx'), rd('.vtx'), rd('.phy'), ani ? rd('.ani').then((x) => x ?? window.api.read(ani.toLowerCase().replace(/\\/g, '/'))) : null]); return { main: { mdl, ani: an } as AnimFile, vvd, vtx: a ?? b, phy };
 }
 const pngOf = async (rgba: Uint8Array, w: number, h: number, solid: boolean) => { const d = new ImageData(w, h); d.data.set(rgba.subarray(0, w * h * 4)); if (solid) for (let i = 3; i < d.data.length; i += 4) d.data[i] = 255; const c = new OffscreenCanvas(w, h); c.getContext('2d')!.putImageData(d, 0, 0); return new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer()); };
 

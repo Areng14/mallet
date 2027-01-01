@@ -68,7 +68,9 @@ export function takeApart(f: ModelFiles, name: string): Source {
     if (rows.length) {
       files.set('phys.smd', `${bind}triangles\n${rows.join('\n')}\nend\n`); const mass = info.reduce((n, k) => n + (Number(get(k, 'mass')) || 0), 0), o: string[] = []; if (mass) o.push(`\t$mass ${num(mass)}`); for (const [key, word] of [['inertia', '$inertia'], ['damping', '$damping'], ['rotdamping', '$rotdamping']]) { const x = get(info[0], key); if (x) o.push(`\t${word} ${x}`); }
       if (pieces > solids.length) o.push(jointed ? '\t$concaveperjoint' : '\t$concave', `\t$maxconvexpieces ${pieces + 8}`);
-      if (jointed) { const root = get(block(said, 'editparams'), 'rootname'); if (root) o.push(`\t$rootbone "${root}"`); for (const k of said.filter((x) => x.key.toLowerCase() === 'ragdollconstraint').map((x) => x.kids ?? [])) { const c = get(info.find((x) => get(x, 'index') === get(k, 'child')), 'name'); if (c && (joints.find((x) => x.name.toLowerCase() === c.toLowerCase())?.parent ?? -1) >= 0) for (const a of 'xyz') o.push(`\t$jointconstrain "${c}" ${a} limit ${get(k, a + 'min') ?? 0} ${get(k, a + 'max') ?? 0} ${get(k, a + 'friction') ?? 0}`); } }
+      if (jointed) { const root = get(block(said, 'editparams'), 'rootname'), top = joints.find((x) => x.name.toLowerCase() === root?.toLowerCase());
+        // Naming a bone that hangs on another gives its collision to that other one.
+        if (root && (top?.parent ?? -1) < 0) o.push(`\t$rootbone "${root}"`); for (const k of said.filter((x) => x.key.toLowerCase() === 'ragdollconstraint').map((x) => x.kids ?? [])) { const c = get(info.find((x) => get(x, 'index') === get(k, 'child')), 'name'); if (c && (joints.find((x) => x.name.toLowerCase() === c.toLowerCase())?.parent ?? -1) >= 0) for (const a of 'xyz') o.push(`\t$jointconstrain "${c}" ${a} limit ${get(k, a + 'min') ?? 0} ${get(k, a + 'max') ?? 0} ${get(k, a + 'friction') ?? 0}`); } }
       qc.push(`${jointed ? '$collisionjoints' : '$collisionmodel'} "phys.smd"\n{\n${o.join('\n')}\n}`);
     }
   }

@@ -503,7 +503,7 @@ export class Library {
   private animsOf(k: string): Promise<AnimFile[]> {
     let p = this.animFiles.get(k); if (p) return p; const rd = (f: string) => window.api.read(f.toLowerCase().replace(/\\/g, '/').replace(/\/+/g, '/'));
     this.animFiles.set(k, p = (async () => {
-      const seen = new Set<string>(), out: AnimFile[] = [], take = async (f: string, depth: number) => { const n = f.toLowerCase().replace(/\\/g, '/'); if (seen.has(n) || depth > 4) return; seen.add(n); const mdl = await rd(n); if (!mdl) return; const { includes, ani } = filesOf(mdl); out.push({ mdl, ani: ani ? await rd(ani) : null }); for (const q of includes) await take(q, depth + 1); };
+      const seen = new Set<string>(), out: AnimFile[] = [], take = async (f: string, depth: number) => { const n = f.toLowerCase().replace(/\\/g, '/'); if (seen.has(n) || depth > 4) return; seen.add(n); const mdl = await rd(n); if (!mdl) return; const { includes, ani } = filesOf(mdl); /* Some of the game's models were moved and still name the file of another, so the one beside it goes first. */ out.push({ mdl, ani: ani ? await rd(n.replace(/\.mdl$/, '.ani')) ?? await rd(ani) : null }); for (const q of includes) await take(q, depth + 1); };
       await take(`models/${k}.mdl`, 0); return out;
     })()); return p;
   }
