@@ -1,4 +1,5 @@
 import type { Doc } from './doc';
+import { nameOfGroup, withName } from './groupname';
 import type { Mat } from './math';
 import { applyVec, det } from './math';
 import type { Obj } from './model';
@@ -17,5 +18,6 @@ export function freshNames(data: MapData, doc: Doc): MapData {
   const mine = [...new Set(data.objects.map(nameOf).filter((n) => n && !/^[@!]/.test(n)).map((n) => n.toLowerCase()))]; if (!mine.some((n) => taken.has(n))) return data;
   let i = 2; while (mine.some((n) => taken.has(`${n}_${i}`))) i++;
   const all = new Set(mine), swap = (v: string) => (all.has(v.toLowerCase()) ? `${v}_${i}` : v), start = (v: string) => (/\*$/.test(v) && mine.some((n) => n.startsWith(v.slice(0, -1).toLowerCase())) ? v : swap(v));
-  return { ...data, objects: data.objects.map((o) => (o.kind !== 'entity' ? o : { ...o, keys: o.keys.map(([k, v]) => [k, /^(classname|model|file|origin|angles|message|comment)$/i.test(k) ? v : swap(v)] as [string, string]), outputs: o.outputs.map((x) => ({ ...x, target: start(x.target), param: swap(x.param) })) })) };
+  // A named group keeps matching the names in it.
+  return { ...data, meta: { ...data.meta, groups: data.meta.groups.map((g) => { const n = nameOfGroup(g); return n ? { ...g, ed: withName(g.ed, `${n}_${i}`) } : g; }) }, objects: data.objects.map((o) => (o.kind !== 'entity' ? o : { ...o, keys: o.keys.map(([k, v]) => [k, /^(classname|model|file|origin|angles|message|comment)$/i.test(k) ? v : swap(v)] as [string, string]), outputs: o.outputs.map((x) => ({ ...x, target: start(x.target), param: swap(x.param) })) })) };
 }

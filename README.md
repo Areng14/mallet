@@ -98,7 +98,6 @@ Mallet is at version 0.1, and Portal 2 gets most of the testing.
 - Black Mesa's lighting always comes from its own `vrad`.
 - Lighting is only tested on an NVIDIA card so far. It is built to work on AMD and Intel cards too.
 - Ultra is only tried on a few full maps.
-- Publishing to the Workshop has not been tried for real yet.
 
 ## Working on Mallet
 

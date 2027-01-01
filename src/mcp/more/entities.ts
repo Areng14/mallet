@@ -5,6 +5,7 @@ import { commonName, gateOf, onOrOff, resolveAll } from '../../core/graph';
 import { aimsAt, allLinks, exposed, freeName, linksTo, missingTargets, targetsOf } from '../../core/io';
 import { applyPoint, type Box, boxCenter, boxCorners, boxSize, COMPASS, compass, aimOf, compose, emptyBox, growBox, len, rotation, sub, translation, type Vec3 } from '../../core/math';
 import { classOf, type Entity, keyOf, type Obj, type Output, type Solid, type Visgroup, WORLD, withKey } from '../../core/model';
+import { cleanName, nameOfGroup, planNames, renameGroup } from '../../core/groupname';
 import { freshNames } from '../../core/prefab';
 import { geoOf } from '../../core/solid';
 import { type MapData, readVMF } from '../../core/vmf';
@@ -106,7 +107,7 @@ async function instanceFacts(c: Claude, e: Entity) {
 export async function facts(c: Claude, o: Obj): Promise<object> {
   const d = c.d, vis = flat(d.meta.visgroups).filter(({ g }) => o.ed.visgroups.includes(g.id)).map(({ g }) => g.name), out: Record<string, unknown> = {};
   if (vis.length) out.visgroups = vis;
-  if (o.ed.group !== undefined) { out.group_size = d.whole(o.uid).length; const top = d.topGroup(o.uid); if (top !== o.ed.group) out.outer_group = top; }
+  if (o.ed.group !== undefined) { out.group_size = d.whole(o.uid).length; const top = d.topGroup(o.uid); if (top !== o.ed.group) out.outer_group = top; const gn = nameOfGroup(d.meta.groups.find((g) => g.id === top)); if (gn) out.group_name = gn; }
   if (o.kind === 'solid') return out;
   const g = gatesOf(d).main.get(o.uid); if (g) out.gate = gateFacts(c, g);
   const cls = c.ed.lib.cls(classOf(o)), means: Record<string, string> = {}, defs: Record<string, string> = {}, ways: Record<string, string> = {};
@@ -392,11 +393,15 @@ function group(c: Claude, a: Args) {
     if (loose.size) notes.add(`The groups inside it are still together: ${[...loose].map((x) => `group:${x}`).join(', ')}.`);
     return c.done(`Took ${g.length} ${g.length === 1 ? 'object' : 'objects'} out of ${tops.size === 1 ? 'the group' : 'their groups'}.`, g.map((o) => o.uid), notes);
   }
+  const title = a.name === undefined ? '' : cleanName(String(a.name)); if (a.name && !title) throw new Say('A group name has letters, numbers, _ or -.');
+  const call = (g: number) => { const { taken } = planNames(d, g, title); if (taken) throw new Say(`${taken} is already in this map, so the group cannot be named ${title}.`); let r = { places: 0, pairs: [] as [string, string][] }; c.edit('Rename group', (t) => { r = renameGroup(t, d, c.ed.lib.fgd, g, title); }); if (r.pairs.length) notes.add(`Renamed ${r.pairs.slice(0, 12).map(([x, y]) => `${x} to ${y}`).join(', ')}${r.pairs.length > 12 ? ' and more' : ''}.`); const old = r.pairs.filter(([x]) => c.ed.project.using(x).length); if (old.length) notes.add(`Scripts still use ${old.slice(0, 12).map(([x]) => x).join(', ')}.`); };
+  if (a.name !== undefined && tops.size === 1) { const [g] = tops, all = [...d.objects.values()].filter((o) => (o.kind === 'entity' || o.parent === WORLD) && d.topGroup(o.uid) === g); if (all.length === l.length) { call(g); return { group: g, ...c.done(title ? `The group is named ${title}.` : 'The group has no name now.', l.map((o) => o.uid), notes) }; } }
   if (l.length < 2) throw new Say('A group needs at least two objects. A brush of a brush entity counts as its entity.');
   // A group that is all here goes in whole. From others, only the given objects do.
   const mine = new Set(l.map((o) => o.uid)), part = new Set<number>(); for (const o of d.objects.values()) { const g = d.topGroup(o.uid); if (g !== undefined && tops.has(g) && !mine.has(o.uid) && (o.kind === 'entity' || o.parent === WORLD)) part.add(g); }
   if (part.size) notes.add(`Some of them left the ${part.size === 1 ? 'group' : 'groups'} ${[...part].join(', ')} for this one.`); const inside = [...tops].filter((g) => !part.has(g)); if (inside.length) notes.add(`${inside.map((g) => `group:${g}`).join(', ')} ${inside.length === 1 ? 'is' : 'are'} inside it now, still together.`);
   c.edit('Group', (t) => { id = d.nextId++; t.meta = { ...t.meta, groups: [...t.meta.groups.map((g) => (inside.includes(g.id) ? { ...g, ed: { ...g.ed, group: id } } : g)), { id, ed: { visgroups: [], shown: true, extra: [], color: '0 180 0' } }] }; for (const o of l) { const g = d.topGroup(o.uid); if (g === undefined || part.has(g)) t.set({ ...o, ed: { ...o.ed, group: id } }); } });
+  if (title) call(id);
   return { group: id, ...c.done(`Grouped ${l.length} objects. "group:${id}" as a target now means all of them.`, l.map((o) => o.uid), notes) };
 }
 function visibility(c: Claude, a: Args) {

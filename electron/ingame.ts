@@ -42,7 +42,7 @@ async function load(l: Live, name: string, stamp: string, wait: number) {
 }
 async function pose(l: Live, shot: GameShot): Promise<boolean> {
   if (!l.flying) {
-    for (const c of ['sv_cheats 1', 'god', 'notarget', 'ent_fire point_viewcontrol disable', 'ent_fire point_viewcontrol_multiplayer disable']) { say(l, c); await zz(100); }
+    for (const c of ['hud_saytext_time 0', 'sv_cheats 1', 'god', 'notarget', 'ent_fire point_viewcontrol disable', 'ent_fire point_viewcontrol_multiplayer disable']) { say(l, c); await zz(100); }
     l.gravity = (await hear(l, 'sv_gravity', /"sv_gravity" = "([\d.]+)"/))?.[1] ?? '600'; say(l, 'sv_gravity 0'); say(l, 'noclip'); l.flying = true; await zz(300);
   }
   say(l, 'cl_drawhud 0'); say(l, 'r_drawviewmodel 0'); const [x, y, z] = shot.eye;
@@ -62,7 +62,7 @@ async function snap(l: Live): Promise<string> {
 }
 async function close(l: Live) { say(l, 'quit'); for (let i = 0; i < 60 && l.p.exitCode === null && !l.p.killed; i++) await zz(250); if (l.p.exitCode === null) l.p.kill(); if (live === l) live = null; }
 /** Leaves the player standing where the last picture was taken. */
-function handOver(l: Live) { for (const c of [...(l.flying ? ['noclip', `sv_gravity ${l.gravity}`] : []), 'cl_drawhud 1', 'r_drawviewmodel 1', 'god', 'notarget']) say(l, c); l.flying = false; l.theirs = true; }
+function handOver(l: Live) { for (const c of [...(l.flying ? ['noclip', `sv_gravity ${l.gravity}`] : []), 'cl_drawhud 1', 'hud_saytext_time 12', 'r_drawviewmodel 1', 'god', 'notarget']) say(l, c); l.flying = false; l.theirs = true; }
 
 export const gameOpen = () => !!live && !live.gone;
 /** Starts Portal 2 with a compiled map, or uses the one that was left open, and takes a picture from each place. */

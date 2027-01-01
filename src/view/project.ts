@@ -117,15 +117,16 @@ export class MapProject {
   /** Scripts that still use a name an entity had before. */
   using(name: string) { const w = name.toLowerCase(), out: { path: string; at: [number, number][] }[] = []; for (const [path, s] of this.scripts) { const at = namesIn(s.text).filter((n) => n.sure && n.name.toLowerCase() === w).map((n) => [n.from, n.to] as [number, number]); if (at.length) out.push({ path, at }); } return out; }
   /** Offers to put an entity's new name in the scripts that use the old one. */
-  renamed(was: string, now: string, note: string) {
-    if (this.elsewhere(was)) return false; // Another map still has the old name, so the script is right as it is.
-    const l = this.using(was), n = l.reduce((k, x) => k + x.at.length, 0); if (!n) return false;
-    this.ed.say(`${note}${note ? ' ' : ''}${l.length === 1 ? scriptKey(l[0].path) + '.nut' : `${l.length} scripts`} still ${l.length === 1 ? 'uses' : 'use'} ${was}.`, false, { name: l.length === 1 ? 'Update script' : 'Update scripts', run: () => void this.replace(was, now) });
+  renamed(pairs: [string, string][], note: string) {
+    // Where another map still has the old name, the script is right as it is.
+    const old = pairs.filter(([was]) => !this.elsewhere(was) && this.using(was).some((x) => x.at.length)); if (!old.length) return false;
+    const l = [...new Map(old.flatMap(([was]) => this.using(was)).map((x) => [x.path, x])).values()];
+    this.ed.say(`${note}${note ? ' ' : ''}${l.length === 1 ? scriptKey(l[0].path) + '.nut' : `${l.length} scripts`} still ${l.length === 1 ? 'uses' : 'use'} ${old.length === 1 ? old[0][0] : `${old.length} old names`}.`, false, { name: l.length === 1 ? 'Update script' : 'Update scripts', run: () => void this.replace(old) });
     return true;
   }
-  async replace(was: string, now: string) {
+  async replace(pairs: [string, string][]) {
     let n = 0;
-    for (const { path, at } of this.using(was)) {
+    for (const [was, now] of pairs) for (const { path, at } of this.using(was)) {
       let t = this.scripts.get(path)!.text; for (const [a, b] of [...at].sort((x, y) => y[0] - x[0])) { t = t.slice(0, a) + now + t.slice(b); n++; }
       if (this.tabs.has(path)) this.type(path, t); else { this.scripts.get(path)!.text = t; await window.api.writeProject(path, t).catch((e) => this.ed.say(plain(e), true)); }
     }

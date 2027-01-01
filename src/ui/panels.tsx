@@ -19,6 +19,7 @@ import { type Ui, instancePath, nameOf, tieToEntity, toWorld } from './commands'
 import { Button, Combo, ContextMenu, Field, IconButton, Num, Row, Select, Star, Toggle, VList } from './kit';
 import { Thumb } from './browsers';
 import { newEntity } from '../core/doc';
+import { cleanName, groupOf, nameOfGroup, planNames, renameGroup } from '../core/groupname';
 import { renameTarget } from '../core/io';
 import { isTube, vactubePath } from '../core/vactube';
 import { Graph } from './graph';
@@ -50,7 +51,7 @@ function Brushes({ ed, solids }: { ed: Editor; solids: Solid[] }) {
   const mats = useMemo(() => { const m = new Map<string, number>(); for (const s of solids) for (const x of s.sides) m.set(x.material.toLowerCase(), (m.get(x.material.toLowerCase()) ?? 0) + 1); return [...m].sort((a, b) => b[1] - a[1]); }, [solids]);
   const classes = () => [...(ed.lib.fgd?.classes.values() ?? [])].filter(isBrushClass).map((c) => c.name).sort();
   const vis = ed.propTab === 'vis', tab = (v: boolean) => { ed.propTab = v ? 'vis' : 'keys'; ed.notify(); };
-  const tabs = <div className="pad head"><div className="tabs" role="tablist"><button role="tab" aria-selected={!vis} onClick={() => tab(false)}>Properties</button><button role="tab" aria-selected={vis} title={VISTIP} onClick={() => tab(true)}>Visgroups</button></div></div>;
+  const tabs = <div className="pad head"><GroupName ed={ed} /><div className="tabs" role="tablist"><button role="tab" aria-selected={!vis} onClick={() => tab(false)}>Properties</button><button role="tab" aria-selected={vis} title={VISTIP} onClick={() => tab(true)}>Visgroups</button></div></div>;
   return vis ? <>{tabs}<Vis ed={ed} /></> : <>{tabs}<div className="scroll pad">
     <section><h3>Size</h3><Size ed={ed} /></section>
     <ShapeRows ed={ed} solids={solids} />
@@ -102,6 +103,17 @@ function MapProps({ ed, ui }: { ed: Editor; ui: Ui }) {
   const m = ed.doc.meta, fake = { kind: 'entity', uid: -1, id: 1, keys: m.world, outputs: m.worldOutputs, ed: { visgroups: [], shown: true, extra: [] }, extra: [], hidden: false } as Entity;
   return <div className="scroll pad"><Keys ed={ed} ui={ui} es={[fake]} save={(name, f) => ed.doc.edit(name, (t) => { t.meta = { ...t.meta, world: f(fake).keys }; }, name)} /></div>;
 }
+/** The name of the group that is selected, which the names of the entities in it end with. */
+function GroupName({ ed }: { ed: Editor }) {
+  const d = ed.doc, g = useMemo(() => groupOf(d), [d, d.version, d.selection]), [bad, setBad] = useState(''); useEffect(() => setBad(''), [g?.id]); if (!g) return null;
+  const was = nameOfGroup(g), put = (v: string) => {
+    const now = cleanName(v); if (v.trim() && !now) { setBad('Use letters, numbers, _ or -.'); return; } if (now === was) { setBad(''); return; }
+    const { taken } = planNames(d, g.id, now); if (taken) { setBad(`${taken} is already in this map.`); return; } setBad('');
+    let r = { places: 0, pairs: [] as [string, string][] }; d.edit('Rename group', (t) => { r = renameGroup(t, d, ed.lib.fgd, g.id, now); });
+    const n = r.pairs.length, note = n ? `Renamed ${n} ${n === 1 ? 'name' : 'names'} and updated ${r.places} ${r.places === 1 ? 'place' : 'places'} that used ${n === 1 ? 'it' : 'them'}.` : ''; if (!ed.project.renamed(r.pairs, note) && note) ed.say(note);
+  };
+  return <><Row label="Group" tip="The name of this group. Named entities in it end with it, so relay becomes relay_door in a group named door. Connections follow."><Field key={g.id + was} aria-label="Group name" aria-invalid={!!bad || undefined} placeholder="No name" value={was} onCommit={put} /></Row>{bad && <p className="bad" role="alert">{bad}</p>}</>;
+}
 type Save = (name: string, f: (e: Entity) => Entity) => void;
 
 function Ents({ ed, ui, es }: { ed: Editor; ui: Ui; es: Entity[] }) {
@@ -112,7 +124,7 @@ function Ents({ ed, ui, es }: { ed: Editor; ui: Ui; es: Entity[] }) {
   const gate = es.length === 1 ? gatesOf(ed.doc).main.get(es[0].uid) : undefined, kinds = gate ? kindsFor(ed.doc, gate) : [];
   const incoming = useMemo(() => (es.length === 1 ? into(ed.doc, es[0]).length : 0), [ed.doc.version, es]);
   const outs = same(es.map((e) => e.outputs.length)) ?? 0;
-  return <><div className="pad head">
+  return <><div className="pad head"><GroupName ed={ed} />
     {gate && kinds.length > 0 ? <Row label="Gate" tip="What the inputs must be for the gate to be true."><Select aria-label="Gate" value={gate.kind ?? ''} options={[...(gate.kind ? [] : [['', 'Not chosen'] as [string, string]]), ...kinds.map((k): [string, string] => [k, k])]} onChange={(v) => v && ed.doc.edit(`Change to ${v} gate`, (t) => setKind(ed.doc, t, gate, v as Kind, (x) => newEntity(defaultKeys(ed, x, [0, 0, 0]))))} /></Row>
     : <Row label="Class" tip={c?.help}><Combo aria-label="Class" value={cls ?? ''} mixed={MIX(cls)} options={options} starred={ed.prefs.fav.classes} onCommit={(v) => v && save('Change class', (e) => changeClass(ed, e, v))} /></Row>}
     <div className="tabs" role="tablist">{([['keys', 'Properties'], ['io', outs + incoming ? `Connections (${outs + incoming})` : 'Connections'], ['vis', 'Visgroups'], ['raw', 'Raw']] as const).map(([k, n]) => <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} title={{ keys: undefined, io: 'What this entity makes others do, and what makes it do things.', vis: VISTIP, raw: 'Every key exactly as the map file has it.' }[k]}>{n}</button>)}</div></div>
@@ -176,7 +188,7 @@ function Keys({ ed, ui, es, save }: { ed: Editor; ui: Ui; es: Entity[]; save: Sa
     if (k.toLowerCase() === 'targetname' && es.length === 1 && was && v && v !== was && e.uid > 0 && !d.entities().some((x) => x !== e && nameOf(x).toLowerCase() === was.toLowerCase())) {
       let n = 0;
       d.edit('Rename entity', (t) => { t.set(withKey(t.get(e.uid) as Entity, k, v)); n = renameTarget(t, d, ed.lib.fgd, was, v); });
-      const note = n ? (n === 1 ? 'Updated 1 place that used the old name.' : `Updated ${n} places that used the old name.`) : ''; if (!ed.project.renamed(was, v, note) && note) ed.say(note);
+      const note = n ? (n === 1 ? 'Updated 1 place that used the old name.' : `Updated ${n} places that used the old name.`) : ''; if (!ed.project.renamed([[was, v]], note) && note) ed.say(note);
     } else save('Change ' + k, (x) => withKey(x, k, v));
   };
   // The branches a gate watches are its own business.

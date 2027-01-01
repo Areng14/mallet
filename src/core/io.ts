@@ -39,27 +39,32 @@ export function freeName(d: Doc, e: Entity, like?: string): string {
   for (let i = 1; ; i++) if (!used.has(`${base}_${i}`)) return `${base}_${i}`;
 }
 
+/** An entity with the names it uses changed, and how many places that were. */
+export function follow(e: Entity, now: (name: string) => string | undefined, fgd: Fgd | null): { e: Entity; n: number } {
+  let n = 0;
+  const outputs = e.outputs.map((o) => {
+    const a = now(o.target), b = /^setparent$/i.test(o.input) ? now(o.param) : undefined;
+    if (a === undefined && b === undefined) return o;
+    n++;
+    return { ...o, target: a ?? o.target, param: b ?? o.param };
+  });
+  let r = n ? { ...e, outputs } : e;
+  for (const p of fgd?.classes.get(classOf(e).toLowerCase())?.props ?? []) {
+    if (!/^(target_destination|target_name_or_class|filterclass)$/.test(p.type)) continue;
+    const [head, ...rest] = (keyOf(r, p.name) ?? '').split(','), to = now(head);
+    if (to !== undefined) { r = withKey(r, p.name, [to, ...rest].join(',')); n++; }
+  }
+  return { e: r, n };
+}
 /** Points everything that used an old name at the new one. Returns how many places changed. */
 export function renameTarget(t: Tx, d: Doc, fgd: Fgd | null, was: string, now: string): number {
   const w = was.toLowerCase();
   let n = 0;
   for (const { uid } of d.entities()) {
-    let e = t.get(uid) as Entity | undefined;
+    const e = t.get(uid) as Entity | undefined;
     if (!e) continue;
-    const start = n;
-    const outputs = e.outputs.map((o) => {
-      const a = o.target.toLowerCase() === w, b = /^setparent$/i.test(o.input) && o.param.toLowerCase() === w;
-      if (!a && !b) return o;
-      n++;
-      return { ...o, target: a ? now : o.target, param: b ? now : o.param };
-    });
-    e = { ...e, outputs };
-    for (const p of fgd?.classes.get(classOf(e).toLowerCase())?.props ?? []) {
-      if (!/^(target_destination|target_name_or_class|filterclass)$/.test(p.type)) continue;
-      const v = keyOf(e, p.name), [head, ...rest] = (v ?? '').split(',');
-      if (head.toLowerCase() === w) { e = withKey(e, p.name, [now, ...rest].join(',')); n++; }
-    }
-    if (n > start) t.set(e);
+    const r = follow(e, (x) => (x.toLowerCase() === w ? now : undefined), fgd);
+    if (r.n) { t.set(r.e); n += r.n; }
   }
   return n;
 }

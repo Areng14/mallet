@@ -1,7 +1,7 @@
 {
   "name": "mallet",
   "productName": "Mallet",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "A map editor for Source engine games",
   "private": true,
   "type": "module",
