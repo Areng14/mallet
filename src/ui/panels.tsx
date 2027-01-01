@@ -147,7 +147,7 @@ function Throws({ ed, e, save }: { ed: Editor; e: Entity; save: Save }) {
   </div></section>; })}</>;
 }
 /** Starts and stops the preview of a catapult or a paint sprayer in the 3D view. */
-function PlayButton({ ed }: { ed: Editor }) {
+function PreviewButton({ ed }: { ed: Editor }) {
   const l = ed.plays; if (!l) return null; const what = [...(l.throws.length ? ['a player and a prop fly along the path'] : []), ...(l.sprays.length ? ['paint sprays out'] : [])].join(' and ');
   return <Button icon={l.on ? Square : Play} disabled={!l.on && !l.seen} title={l.on ? 'Stops the preview.' : l.seen ? `Shows how ${what} in the 3D view.` : 'This needs a 3D view that is not set to Wireframe.'} onClick={() => ed.play(!l.on)}>{l.on ? 'Stop' : 'Play'}</Button>;
 }
@@ -207,7 +207,7 @@ function Keys({ ed, ui, es, save }: { ed: Editor; ui: Ui; es: Entity[]; save: Sa
   return <div className="whole" onContextMenu={reset}>{back && <ContextMenu x={back.x} y={back.y} home={back.home} close={() => setBack(null)} items={[{ name: `Reset ${back.p.label}`, off: es.every((e) => (keyOf(e, back.p.name) ?? back.p.def) === back.p.def), run: () => put(back.p.name, back.p.def === '' ? undefined : back.p.def) }]} />}
     {(c?.props.length ?? 0) > 12 && <div className="find"><Search size={14} aria-hidden /><input type="search" aria-label="Find a property" placeholder="Find a property" value={q} onChange={(e) => setQ(e.target.value)} /></div>}
     {!q && real && (es.some((e) => keyOf(e, 'vscripts')?.trim()) ? val('vscripts') !== undefined : /^logic_script$/i.test(cls ?? '')) && <ScriptButton ed={ed} ui={ui} es={es} value={val('vscripts')} />}
-    {!q && real && <PlayButton ed={ed} />}
+    {!q && real && <PreviewButton ed={ed} />}
     {!q && own.l.length > 0 && <section><h3>Instance settings</h3><div className="rows">{own.l.map((x) => { const v = same(es.map((e) => own.read(e, x.name))), mixed = es.length > 1 && v === undefined && es.some((e) => own.read(e, x.name) !== undefined); return <PropRow key={x.name} ed={ed} ui={ui} p={{ name: x.name, label: x.name.replace(/^\$/, '').replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()), type: x.type, def: x.def, help: 'The instance fills this in wherever it says ' + x.name + '.' }} value={v === '???' ? undefined : v} mixed={mixed} onCommit={(n) => own.write(x.name, n)} />; })}</div></section>}
     {groups.map(([n, l], i) => <Fragment key={n}>{l.length > 0 && <section><h3>{n}</h3><div className="rows">{l.map((p) => one(ways(p)))}</div></section>}{i === 1 && !q && real && es.length === 1 && /^trigger_catapult$/i.test(cls ?? '') && <Throws ed={ed} e={es[0]} save={save} />}{i === 1 && flagRows.length > 0 && <section><h3>Flags</h3><div className="rows">{flagRows}</div></section>}</Fragment>)}
     {other.length > 0 && !q && <section><h3 title="Keys this game's entity list does not describe.">Other keys</h3><div className="rows">{other.map((k) => <div key={k} className="row"><label title={k}>{k}</label><div className="ctl"><Field aria-label={k} value={val(k) ?? ''} onCommit={(v) => put(k, v)} /><IconButton icon={Trash2} label={`Remove ${k}`} onClick={() => put(k, undefined)} /></div></div>)}</div></section>}
