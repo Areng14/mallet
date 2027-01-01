@@ -1,4 +1,4 @@
-import { type Box, compose, dist, dot, IDENT, type Mat, type Vec3, vecStr } from './math';
+import { applyPoint, type Box, compose, dist, dot, IDENT, type Mat, type Vec3, vecStr } from './math';
 import type { KV } from './kv';
 import type { Side, Solid } from './model';
 import { buildShape, type Shape, type ShapeOpts } from './shapes';
@@ -48,6 +48,12 @@ export function shapeOf(l: Solid[]): Live | null {
 /** How much the shape was stretched since it was made, so sizes can be shown as they are now: around the shape, and along it. */
 export function stretchOf(l: Live): { round: number; along: number } {
   const c = [0, 1, 2].map((i) => Math.hypot(l.at[i], l.at[i + 4], l.at[i + 8])), ax = ['arch', 'torus', 'cylinder', 'spike', 'sphere'].includes(l.made.kind) ? l.made.ax : 2, a = c[(ax + 1) % 3], b = c[(ax + 2) % 3]; return { round: Math.abs(a - b) < 1e-4 * a ? a : 1, along: c[ax] };
+}
+/** A room made bigger or smaller, with walls that stay as thick as they are. Null when it is something else, turned, or too small for its walls. */
+export function resizeRoom(l: Live, m: Mat): Solid[] | null {
+  const at = compose(m, l.at); if (l.made.kind !== 'room' || [1, 2, 4, 6, 8, 9].some((i) => Math.abs(at[i]) > 1e-9)) return null;
+  const a = applyPoint(at, l.made.box.min), b = applyPoint(at, l.made.box.max), box: Box = { min: a.map((v, i) => short(Math.min(v, b[i]))) as Vec3, max: a.map((v, i) => short(Math.max(v, b[i]))) as Vec3 };
+  if (box.min.some((v, i) => box.max[i] - v <= l.made.o.wall * 2)) return null; const r = reshape({ ...l, at: IDENT, made: { ...l.made, box } }, {}); return r && !r.add.length && !r.drop.length ? r.set : null;
 }
 /** The same shape with other settings. Brushes keep their numbers and textures as far as they go. Null when it cannot be made. */
 export function reshape(l: Live, o: Partial<ShapeOpts>): { set: Solid[]; add: Solid[]; drop: Solid[] } | null {

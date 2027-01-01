@@ -7,7 +7,7 @@ import { flatArea, middle, scaleAt, slide, turnAt } from '../core/texture';
 import { classOf, type Entity, keyOf, type Obj, type Side, type Solid, withKey } from '../core/model';
 import { misfit } from '../core/propuse';
 import { childrenOf } from '../core/family';
-import { buildMade, type Made, remember } from '../core/reshape';
+import { buildMade, type Live, type Made, remember, resizeRoom, shapeOf } from '../core/reshape';
 import { growFrom } from '../core/craft';
 import { clipSolid, faceAxes, geoOf, hullSolid, planeOf, pushFace, worldAxes } from '../core/solid';
 import { readVMF } from '../core/vmf';
@@ -152,7 +152,7 @@ export class Handles {
   private get dirs(): Vec3[] { if (this.held) return this.held; if (!this.ed.prefs.local || !this.owned) return E; const m = anglesToMat(anglesOf(this.ed.doc.shown([...this.ed.doc.selection][0]) as Entity)); return [0, 1, 2].map((i) => [m[i], m[i + 4], m[i + 8]] as Vec3); }
   private spin(i: number, a: number, c: Vec3): Mat { this.deg = ((a + 540) % 360) - 180; const f = this.dirs; if (f === E) return about(rotation(i, a), c); const m: Mat = [f[0][0], f[1][0], f[2][0], 0, f[0][1], f[1][1], f[2][1], 0, f[0][2], f[1][2], f[2][2], 0], back: Mat = [...f[0], 0, ...f[1], 0, ...f[2], 0]; return about(compose(compose(m, rotation(i, a)), back), c); }
   get active() { return !!this.grab; }
-  get box(): Box | null { return this.ed.doc.selection.size ? this.ed.bounds(this.ed.doc.selection) : null; }
+  get box(): Box | null { return this.room && this.was ? this.was : this.ed.doc.selection.size ? this.ed.bounds(this.ed.doc.selection) : null; }
   private get points() { return !this.ed.doc.selectedSolids().length; }
   /** Only things without brushes are selected, so there is nothing to resize or skew. */
   get fixed() { return this.ed.doc.selection.size > 0 && this.points; }
@@ -246,11 +246,14 @@ export class Handles {
       const at = from.point, vert = norm([v.forward[0], v.forward[1], 0]);
       this.grab = { at, apply: (q) => { const { o, d } = v.ray(q.x, q.y); if (q.alt) { const t = rayPlane(o, d, vert, dot(vert, at)); return t && translation(this.step(b, [0, 0, t[2] - at[2]])); } const t = rayPlane(o, d, [0, 0, 1], at[2]); return t && dist(t, v.eye) < 30000 ? translation(this.step(b, sub(t, at))) : null; } };
     } else return false;
+    const d = this.ed.doc, l = (h[0] === 's' || h[0] === 'f') && !p.shift ? d.selectedSolids() : []; this.room = l.length > 1 && l.length === d.selection.size ? shapeOf(l) : null; if (this.room?.made.kind !== 'room') this.room = null; this.was = b;
     this.hot = h; this.mat = null; this.clone = p.shift; this.tow = this.clone || h[0] === 'u' || h[0] === 'k' || h[0] === 's' || h[0] === 'f' || !this.ed.prefs.children ? NOBODY : childrenOf(this.ed.doc, this.ed.doc.selection, (u) => this.ed.isLocked(u)); this.typed = ''; this.first = p; this.lead = null;
     return true;
   }
   private along(p: Pointer, c: Vec3, i: number) { const { o, d } = p.vp.ray(p.x, p.y); return closestOnAxis(o, d, c, this.dirs[i]); }
-  drag(p: Pointer) { if (!this.grab) return; this.last = p; const m = this.exact() ?? this.stick(p) ?? this.grab.apply(p); if (m) { this.mat = m; this.ed.scene.setTow(p.shift ? NOBODY : this.tow); this.ed.scene.setDrag(m); } }
+  drag(p: Pointer) { if (!this.grab) return; this.last = p; const m = this.exact() ?? this.stick(p) ?? this.grab.apply(p); if (m && this.room) { const l = resizeRoom(this.room, m); if (l) { this.mat = m; this.ed.doc.setPreview(l); } } else if (m) { this.mat = m; this.ed.scene.setTow(p.shift ? NOBODY : this.tow); this.ed.scene.setDrag(m); } }
+  /** A whole room that is being resized. Its walls keep their thickness. */
+  private room: Live | null = null; private was: Box | null = null;
   private tow: ReadonlySet<number> = NOBODY; private hold: Vec3 = [0, 0, 0];
   private last: Pointer | null = null; private lead: Vec3 | null = null; private first: Pointer | null = null;
   /** What was typed during a drag, as an exact distance, size or angle. */
@@ -285,12 +288,13 @@ export class Handles {
     }
     return null;
   }
-  cancel() { this.typed = ''; this.last = this.lead = null; this.grab = this.held = null; this.mat = null; this.tow = NOBODY; this.ed.scene.setTow(NOBODY); this.ed.scene.setDrag(null); }
+  cancel() { if (this.room) { this.room = null; this.ed.doc.setPreview(null); } this.typed = ''; this.last = this.lead = null; this.grab = this.held = null; this.mat = null; this.tow = NOBODY; this.ed.scene.setTow(NOBODY); this.ed.scene.setDrag(null); }
   /** Returns true when the drag changed something. */
   end(): boolean {
-    const m = this.mat, h = this.hot, clone = this.clone, tow = this.last?.shift ? NOBODY : this.tow;
+    const room = this.room, m = this.mat, h = this.hot, clone = this.clone, tow = this.last?.shift ? NOBODY : this.tow;
     this.cancel();
     if (!m || m.every((x, i) => Math.abs(x - IDENT[i]) < 1e-9)) return false;
+    const l = room && resizeRoom(room, m); if (l) { this.ed.doc.edit('Resize', (t) => { for (const s of l) t.set(t.fill(s)); }); return true; }
     applyTransform(this.ed, m, h[0] === 'k' ? 'Skew' : h[0] === 's' || h[0] === 'f' || h[0] === 'u' ? 'Resize' : h[0] === 'r' || h[0] === 'a' ? 'Rotate' : 'Move', clone, undefined, tow);
     return true;
   }
@@ -501,7 +505,7 @@ class BrushTool implements Tool {
       const { o, d } = p.vp.ray(p.x, p.y), q = p.vp.flat ? p.vp.unproject(p.x, p.y, a) : rayPlane(o, d, E[ax], a[ax]);
       if (!q) return;
       const e = q.map((v, i) => i === ax ? a[ax] : s(v)) as Vec3;
-      if (p.vp.flat) e[ax] = this.last.max[ax]; else e[ax] = a[ax] + this.dir * g;
+      if (p.vp.flat) e[ax] = this.ed.prefs.room.on && this.ed.prefs.shape === 'box' && ax === 2 && this.last.max[2] - this.last.min[2] < 128 ? a[2] + 256 : this.last.max[ax]; // A lower room could not be stood in. else e[ax] = a[ax] + this.dir * g;
       this.box = { min: a.map((v, i) => Math.min(v, e[i])) as Vec3, max: a.map((v, i) => Math.max(v, e[i])) as Vec3 };
     } else if (this.phase === 'height' && this.box) {
       const { o, d } = p.vp.ray(p.x, p.y), c = boxCenter(this.box); c[ax] = a[ax];

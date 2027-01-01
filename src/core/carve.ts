@@ -89,9 +89,9 @@ function cutOne(s: Solid, c: Solid, look: (from: Side) => Side): Solid[] | null 
 }
 
 /** Takes the cutters out of a solid. Null means nothing touches, 'no' that it is better left whole, and 'terrain' that its terrain would be lost. */
-export function carveOut(s: Solid, cutters: Solid[]): Solid[] | null | 'no' | 'terrain' {
+export function carveOut(s: Solid, cutters: Solid[], /** The new sides look like the cutters instead of like the wall. */ plain = false): Solid[] | null | 'no' | 'terrain' {
   let look: ((from: Side) => Side) | undefined, parts = [s], hits = 0;
-  const wall = (x: Side) => (look ??= wallLook(s))(x);
+  const wall = (x: Side) => (plain ? { ...x, id: 0 } : (look ??= wallLook(s))(x));
   for (const c of cutters) {
     const next: Solid[] = []; let hit = false;
     for (const p of parts) { const r = cutOne(p, c, wall); if (r === 'no') return 'no'; if (r) { hit = true; next.push(...r); } else next.push(p); }
@@ -106,10 +106,10 @@ export function carveOut(s: Solid, cutters: Solid[]): Solid[] | null | 'no' | 't
 
 export interface Carved { brushes: number; gone: number; pieces: number; no: number; terrain: number }
 /** Carves the cutters out of every solid in the list, and keeps overlays on what is left of their walls. */
-export function carveAll(t: Tx, targets: Iterable<Solid>, by: Solid[]): Carved {
+export function carveAll(t: Tx, targets: Iterable<Solid>, by: Solid[], plain = false): Carved {
   const cutters = joinAll(by, true), n: Carved = { brushes: 0, gone: 0, pieces: 0, no: 0, terrain: 0 }, ids = new Map<number, number[]>(), parents = new Set<number>();
   for (const s of targets) {
-    const r = carveOut(s, cutters);
+    const r = carveOut(s, cutters, plain);
     if (!r) continue;
     if (r === 'no' || r === 'terrain') { n[r]++; continue; }
     if (!r.length) { n.gone++; t.remove(s.uid); parents.add(s.parent); for (const x of s.sides) ids.set(x.id, []); continue; }

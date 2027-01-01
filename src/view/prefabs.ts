@@ -2,6 +2,8 @@ import { boundsOf, copyText, pasteInto, transformObj, Doc } from '../core/doc';
 import type { Mat, Vec3 } from '../core/math';
 import { add, applyPoint, boxCenter, boxCorners, compose, dist, emptyBox, growBox, mul, rotation, sub, tilted, translation } from '../core/math';
 import { freshNames } from '../core/prefab';
+import { cutSeat, seatAt, seatOf } from '../core/seat';
+import { geoOf, raySolid } from '../core/solid';
 import { isStock } from '../core/stock';
 import type { MapData } from '../core/vmf';
 import { blankMeta, readVMF, writeVMF } from '../core/vmf';
@@ -33,9 +35,16 @@ export class PrefabTool implements Tool {
     this.name = name; this.data = readVMF(text); this.turn = 0; this.ghost = new Ghost(doc, this.ed.lib, null); this.ed.setTool('prefab'); this.ed.redraw(); this.ed.notify();
   }
   leave() { this.ghost?.drop(); this.ghost = null; this.data = null; }
+  /** Where a piece of the game sits in the surface under the pointer, if it is one that belongs in a surface. */
+  private seated(p: Pointer): Mat | null {
+    const s = p.vp.flat || this.ed.prefs.place.lean ? null : seatOf(this.name), h = s && this.ed.pick(p); if (!s || !h || this.ed.doc.objects.get(h.uid)?.kind !== 'solid') return null;
+    let floor: number | null = null;
+    if (s.stand) { const o = add(h.point, h.normal), d: Vec3 = [0, 0, -1]; for (const x of this.ed.doc.objects.values()) if (x.kind === 'solid' && this.ed.isVisible(x.uid)) { const b = geoOf(x).box; if (o[0] < b.min[0] || o[0] > b.max[0] || o[1] < b.min[1] || o[1] > b.max[1]) continue; const q = raySolid(o, d, x); if (q && (floor === null || o[2] - q.t > floor)) floor = o[2] - q.t; } }
+    return seatAt(s, h.point, h.normal, this.turn, (v) => this.ed.snapTo(v), floor);
+  }
   /** Its lowest corner lands on the grid, resting on whatever is under the pointer. */
   spot(p: Pointer): Mat {
-    const g = this.ghost!, r = rotation(2, this.turn), b0 = boundsOf(g.doc, g.doc.objects.keys(), g.scene.entBox), b = emptyBox(), s = (v: number) => this.ed.snapTo(v); for (const q of boxCorners(b0)) growBox(b, applyPoint(r, q)); this.box = b0;
+    const g = this.ghost!, r = rotation(2, this.turn), b0 = boundsOf(g.doc, g.doc.objects.keys(), g.scene.entBox), b = emptyBox(), s = (v: number) => this.ed.snapTo(v); for (const q of boxCorners(b0)) growBox(b, applyPoint(r, q)); this.box = b0; const fit = this.seated(p); if (fit) return fit;
     const c = boxCenter(b); let at: Vec3, ax = 2, up = 1;
     if (p.vp.flat) { at = p.vp.unproject(p.x, p.y, this.depth); ax = -1; }
     else { const h = this.ed.pick(p); if (h && this.ed.prefs.place.lean) { const c0 = boxCenter(b0); return compose(translation(h.point), compose(compose(tilted(h.normal), r), translation([-c0[0], -c0[1], -b0.min[2]]))); } if (h) { at = h.point; ax = [0, 1, 2].reduce((m, i) => (Math.abs(h.normal[i]) > Math.abs(h.normal[m]) + 1e-6 ? i : m), 0); up = Math.sign(h.normal[ax]); } else { const { o, d } = p.vp.ray(p.x, p.y), q = rayPlane(o, d, [0, 0, 1], 0); at = q && dist(q, o) < 8000 ? q : add(o, mul(d, 512)); } }
@@ -44,7 +53,8 @@ export class PrefabTool implements Tool {
     return compose(translation(to), r);
   }
   up(p: Pointer) {
-    if (!this.data || !this.ghost) return; const m = this.spot(p); this.depth = [m[3], m[7], m[11]]; putPiece(this.ed, 'Place ' + shortName(this.name), this.data, m);
+    if (!this.data || !this.ghost) return; const m = this.spot(p); this.depth = [m[3], m[7], m[11]]; const s = this.ed.prefs.place.cut !== false && this.seated(p) ? seatOf(this.name) : null;
+    putPiece(this.ed, 'Place ' + shortName(this.name), this.data, m, (n, f) => { this.ed.doc.edit(n, (t) => { if (s) cutSeat(t, s, m, (u) => this.ed.isVisible(u) && !this.ed.isLocked(u)); f(t); }); });
     if (!p.shift && !this.ed.prefs.place.keep) this.ed.setTool('select');
   }
   key(e: KeyboardEvent) {

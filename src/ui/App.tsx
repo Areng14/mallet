@@ -191,7 +191,7 @@ function Options({ ed, ui }: { ed: Editor; ui: Ui }) {
     {t === 'entity' && <><label className="opt wide">Class<Combo value={p.entClass} options={() => [...new Set([...p.place.recent, ...points()])]} starred={p.fav.classes} onCommit={(v) => ed.set('entClass', v)} /></label><Star className="solo" on={p.fav.classes.includes(p.entClass)} name={p.entClass} onClick={() => ed.star('classes', p.entClass)} /></>}
     {t === 'entity' && <><label className="opt" title={'Which way it faces when placed.\nR turns it 45 degrees.'}>Turn<Num value={p.place.yaw} step={15} onCommit={(v) => ed.set('place', { ...p.place, yaw: ((v % 360) + 360) % 360 })} /></label>
       <Placing ed={ed} random /></>}
-    {t === 'prefab' && <><span className="opt">{ed.tools.prefab.name.split('/').pop()}</span><label className="opt" title={'Which way it faces when placed.\nR turns it 90 degrees.'}>Turn<Num value={ed.tools.prefab.turn} step={15} onCommit={(v) => { ed.tools.prefab.turn = ((v % 360) + 360) % 360; ed.redraw(); ed.notify(); }} /></label><Placing ed={ed} /></>}
+    {t === 'prefab' && <><span className="opt">{ed.tools.prefab.name.split('/').pop()}</span><label className="opt" title={'Which way it faces when placed.\nR turns it 90 degrees.'}>Turn<Num value={ed.tools.prefab.turn} step={15} onCommit={(v) => { ed.tools.prefab.turn = ((v % 360) + 360) % 360; ed.redraw(); ed.notify(); }} /></label><Placing ed={ed} cuts /></>}
     {t === 'measure' && <MeasureOptions ed={ed} />}{t === 'note' && <NoteOptions ed={ed} />}
     {t === 'face' && <><Segment<FaceTool['mode']> label="What the Texture tool does" value={ed.tools.face.mode} options={[['push', 'Push'], ['slide', 'Slide'], ['scale', 'Scale'], ['turn', 'Turn'], ['auto', 'Auto']]} tips={{ auto: 'Click or drag over walls to cover them with a mix of textures.' }} onChange={(v) => ed.tools.face.setMode(v)} />
       {ed.tools.face.mode === 'auto' ? <><Button title="Choose which textures to mix. Plain ones are used more than busy ones, and names with floor, wall or ceiling go where they say." onClick={() => ui.open({ id: 'materials', arg: { value: '', many: p.mix.set, onMany: (l: string[]) => ed.set('mix', { ...p.mix, set: l }) } })}>{p.mix.set.length ? `${p.mix.set.length} textures` : 'Choose textures'}</Button>
@@ -301,9 +301,9 @@ function Shaping({ ed }: { ed: Editor }) {
   const [open, setOpen] = useState(false), o = ed.prefs.sculpt, row = (k: 'only' | 'hard', name: string, tip: string) => ({ name, tip, on: o[k], stay: true, run: () => ed.set('sculpt', { ...o, [k]: !o[k] }) });
   return <MenuButton className="btn drop" open={open} setOpen={setOpen} items={[row('only', 'Selected only', 'Only changes the terrain you have selected.'), row('hard', 'Hard edge', 'Works the same all the way across the brush instead of fading out toward the rim.')]}>Shaping<ChevronDown size={14} aria-hidden /></MenuButton>;
 }
-function Placing({ ed, random }: { ed: Editor; random?: boolean }) {
+function Placing({ ed, random, cuts }: { ed: Editor; random?: boolean; cuts?: boolean }) {
   const [open, setOpen] = useState(false), o = ed.prefs.place, row = (k: 'random' | 'lean' | 'keep', name: string, tip: string) => ({ name, tip, on: !!o[k], stay: true, run: () => ed.set('place', { ...o, [k]: !o[k] }) });
-  return <MenuButton className="btn drop" open={open} setOpen={setOpen} items={[...(random ? [row('random', 'Random turn', 'Each one placed faces a different way.')] : []), row('lean', 'Follow slope', 'Things tilt with the slope or wall they are placed on.'), row('keep', 'Keep placing', 'Stay in this tool after placing. Hold Shift to do it once.')]}>Placing<ChevronDown size={14} aria-hidden /></MenuButton>;
+  return <MenuButton className="btn drop" open={open} setOpen={setOpen} items={[...(random ? [row('random', 'Random turn', 'Each one placed faces a different way.')] : []), ...(cuts ? [{ name: 'Cut a hole', tip: 'Doors, lights, droppers and other pieces made for a wall cut their own hole in it.', on: o.cut !== false, stay: true, run: () => ed.set('place', { ...o, cut: o.cut === false }) }] : []), row('lean', 'Follow slope', 'Things tilt with the slope or wall they are placed on.'), row('keep', 'Keep placing', 'Stay in this tool after placing. Hold Shift to do it once.')]}>Placing<ChevronDown size={14} aria-hidden /></MenuButton>;
 }
 /** Lines the selected things up with each other. */
 function LineUp({ ed }: { ed: Editor }) {
@@ -380,7 +380,7 @@ function Busy({ ed, ready }: { ed: Editor; ready: boolean }) {
   useEffect(() => {
     let since = 0, quiet = 0;
     const look = () => {
-      const w = ed.lib.work, left = w.all > w.done, now = performance.now(), wait = ed.loading || !ready ? 0 : left ? 200 : 1500;
+      const w = ed.lib.work, /* An empty map waits for nothing, even while pictures of prefabs are made. */ left = w.all > w.done && ed.doc.objects.size > 0, now = performance.now(), wait = ed.loading || !ready ? 0 : left ? 200 : 1500;
       if (!ed.loading && ready && !left && !ed.bounce.ready && ed.bounce.busy && !ed.bounce.working) return;
       const next = ed.loading ?? (!ready ? 'Starting' : left ? 'Loading textures and models' : ed.bounce.working && !ed.bounce.ready ? 'Working out light' : null);
       // Short waits show nothing, and a short pause between two waits does not take the bar away.
