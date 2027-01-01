@@ -36,7 +36,7 @@ export function unfit(data: MapData, material: MbspOptions['material']): string 
 }
 
 class Planes {
-  list: { normal: Vec3; dist: number; type: number }[] = []; private at = new Map<number, number>(); private ways = new Map<number, number>();
+  list: { normal: Vec3; dist: number; type: number }[] = []; private at = new Map<number, number[]>();
   private fronts: Plane[] = [];
   /** The front one of a pair, for the tree. */
   front = (pair: number): Plane => this.fronts[pair >> 1] ??= { n: this.list[pair & ~1].normal, d: this.list[pair & ~1].dist };
@@ -47,12 +47,15 @@ class Planes {
     if (a[axis] > 1 - 1e-6) { m = [0, 0, 0]; m[axis] = Math.sign(n[axis]); if (on) e = dot(m, on); }
     if (Math.abs(e - Math.round(e)) < 0.01) e = Math.round(e);
     const back = m[axis] < 0; if (back) { m = [0 - m[0], 0 - m[1], 0 - m[2]]; e = 0 - e; }
-    const q = ((Math.round(m[0] * 2e4) + 32768) * 65536 + Math.round(m[1] * 2e4) + 32768) * 65536 + Math.round(m[2] * 2e4) + 32768; let way = this.ways.get(q); if (way === undefined) this.ways.set(q, way = this.ways.size);
-    const k = way * 2 ** 26 + Math.round(e * 50) + 2 ** 25;
-    // A plane may sit just across the edge of its bucket.
-    for (const kk of [k, k - 1, k + 1]) { const i = this.at.get(kk); if (i !== undefined && Math.abs(this.list[i].dist - e) < 0.01) return i + (back ? 1 : 0); }
+    // The closest plane that is the same but for rounding, as strict as vbsp: slopes that differ by more would open a slit between their brushes. One may sit just across the edge of its bucket.
+    const k = Math.round(e * 50); let best = -1, off = Infinity;
+    for (const kk of [k, k - 1, k + 1]) for (const i of this.at.get(kk) ?? []) {
+      const p = this.list[i], x = Math.abs(p.normal[0] - m[0]), y = Math.abs(p.normal[1] - m[1]), z = Math.abs(p.normal[2] - m[2]), far = Math.abs(p.dist - e), by = (x + y + z) * 1000 + far;
+      if (x < 1e-5 && y < 1e-5 && z < 1e-5 && far < 0.01 && by < off) { best = i; off = by; }
+    }
+    if (best >= 0) return best + (back ? 1 : 0);
     const i = this.list.length, type = a[axis] > 1 - 1e-6 ? axis : axis + 3;
-    this.list.push({ normal: m, dist: e, type }, { normal: m.map((x) => 0 - x) as Vec3, dist: 0 - e, type }); this.at.set(k, i);
+    this.list.push({ normal: m, dist: e, type }, { normal: m.map((x) => 0 - x) as Vec3, dist: 0 - e, type }); const l = this.at.get(k); if (l) l.push(i); else this.at.set(k, [i]);
     return i + (back ? 1 : 0);
   }
 }

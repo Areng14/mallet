@@ -67,8 +67,7 @@ type facing struct {
 
 type planeList struct {
 	list []facing
-	at   map[int64]int
-	ways map[[3]int32]int64
+	at   map[int64][]int
 }
 
 func (l *planeList) find(n vec, d float64, on *vec) int {
@@ -96,22 +95,23 @@ func (l *planeList) find(n vec, d float64, on *vec) int {
 		back = 1
 		m, e = vec{0 - m[0], 0 - m[1], 0 - m[2]}, 0-e
 	}
-	q := [3]int32{int32(round(m[0] * 2e4)), int32(round(m[1] * 2e4)), int32(round(m[2] * 2e4))}
-	way, ok := l.ways[q]
-	if !ok {
-		way = int64(len(l.ways))
-		l.ways[q] = way
-	}
-	k := way<<26 + int64(round(e*50)) + 1<<25
-	// A plane may sit just across the edge of its bucket.
+	// The closest plane that is the same but for rounding, as strict as vbsp: slopes that differ by more would open a slit between their brushes. One may sit just across the edge of its bucket.
+	k, best, off := int64(round(e*50)), -1, math.Inf(1)
 	for _, k := range [3]int64{k, k - 1, k + 1} {
-		if i, ok := l.at[k]; ok && math.Abs(l.list[i].d-e) < 0.01 {
-			return i + back
+		for _, i := range l.at[k] {
+			p := &l.list[i]
+			x, y, z, far := math.Abs(p.n[0]-m[0]), math.Abs(p.n[1]-m[1]), math.Abs(p.n[2]-m[2]), math.Abs(p.d-e)
+			if by := (x+y+z)*1000 + far; x < 1e-5 && y < 1e-5 && z < 1e-5 && far < 0.01 && by < off {
+				best, off = i, by
+			}
 		}
+	}
+	if best >= 0 {
+		return best + back
 	}
 	i := len(l.list)
 	l.list = append(l.list, facing{plane{m, e}, kind}, facing{plane{vec{0 - m[0], 0 - m[1], 0 - m[2]}, 0 - e}, kind})
-	l.at[k] = i
+	l.at[k] = append(l.at[k], i)
 	return i + back
 }
 
@@ -257,7 +257,7 @@ func numbersIn(s string) (out []float64) {
 // setup sorts out what the brushes are made of and gives each side its plane and texture.
 func (b *builder) setup() {
 	b.hinge()
-	b.planes = planeList{at: map[int64]int{}, ways: map[[3]int32]int64{}}
+	b.planes = planeList{at: map[int64][]int{}}
 	b.infoAt, b.dataAt, b.blank, b.lost, b.flats = map[[18]uint32]int{}, map[string]int{}, map[string]int{}, map[string]*material{}, map[string]*material{}
 	b.pinned, b.of, b.portal, b.byID, b.picked = map[float64]int{}, map[int][]*work{}, map[int]int{}, map[int]*object{}, map[float64]bool{}
 	b.ents = b.data.entities()

@@ -95,5 +95,10 @@ describe('mbsp', () => {
     const s = r.data.objects.filter((o): o is Solid => o.kind === 'solid').at(-1)!, xs = s.sides.flatMap((x) => x.plane); expect([0, 1, 2].map((i) => [Math.min(...xs.map((p) => p[i])), Math.max(...xs.map((p) => p[i]))])).toEqual([[176, 208], [192, 208], [0, 16]]);
     expect(new Set(r.data.objects.map((o) => o.uid)).size).toBe(r.data.objects.length);
   });
+  test('slopes that are nearly the same keep their own planes, and equal ones share', () => {
+    const m = hall(), all = m.data().objects, ramp = (y: number, t: number) => { const b = m.box([128, y, 0], [256, y + 64, 64]), up = (p: Vec3): Vec3 => [p[0], p[1], 64 + (p[0] - 128) * t]; all[all.indexOf(b)] = { ...b, sides: b.sides.map((x) => x.plane.every((p) => p[2] === 64) ? { ...x, plane: x.plane.map(up) as [Vec3, Vec3, Vec3] } : x) }; };
+    ramp(64, 0.1); ramp(192, 0.1 + 1.35e-5); ramp(320, 0.1);
+    expect(new Set(planes(build(m).b).map((p) => p.normal[0]).filter((x) => x < -0.09 && x > -0.11)).size).toBe(2);
+  });
   test('a missing material is a warning', () => { const m = hall(); m.box([200, 200, 0], [264, 264, 64], 'NOPE'); expect(build(m).report.warnings).toEqual(['The material NOPE was not found.']); });
 });
