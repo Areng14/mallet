@@ -270,6 +270,9 @@ export class Editor {
     const look = (eye: Vec3, d: Vec3) => { v.eye = eye; v.yaw = Math.atan2(d[1], d[0]) * 180 / Math.PI; v.pitch = -Math.atan2(d[2], Math.hypot(d[0], d[1])) * 180 / Math.PI; };
     if (cam && at >= 0) { const eye = vec('position'), to = vec('look'); if (eye.every(Number.isFinite) && to.every(Number.isFinite) && len(sub(to, eye)) > 0.01) { look(eye, sub(to, eye)); this.centerFlat(eye); return; } }
     const start = this.doc.entities().find((e) => /^info_(player|coop)_(start|spawn|deathmatch)/.test(classOf(e)));
+    // The game's own maps often start in a dark box and move the player out of it, so a lit place shows more.
+    const lamps = this.doc.entities().filter((e) => /^light(_spot)?$/i.test(classOf(e))).map(originOf), mid = mul(lamps.reduce(add, [0, 0, 0] as Vec3), 1 / (lamps.length || 1)), close = (p: Vec3) => lamps.reduce((a, q) => (len(sub(q, p)) < len(sub(a, p)) ? q : a), lamps[0]);
+    if (start && lamps.length && len(sub(close(originOf(start)), originOf(start))) > 1024) { const q = close(mid), to = sub(mid, q); look(add(q, [0, 0, -32]), Math.hypot(to[0], to[1]) > 1 ? [to[0], to[1], 0] : [1, 0, 0]); this.centerFlat(q); return; }
     if (start) { const o = originOf(start), y = (Number((keyOf(start, 'angles') ?? '').split(/\s+/)[1]) || 0) * Math.PI / 180; look(add(o, [0, 0, 64]), [Math.cos(y), Math.sin(y), 0]); this.centerFlat(o); }
   }
   private centerFlat(p: Vec3) { for (const f of this.views.slice(1)) f.center = p; }

@@ -14,7 +14,7 @@ import { Cache } from './cache';
 import { Content } from './content';
 import { ownGeometry, sayReport } from './ownbsp';
 import { lightRoom, runLight, samplesOf } from './light';
-import { pack } from './pack';
+import { pack, shippedIn } from './pack';
 import { argsFor, readArgs } from '../src/light/options';
 import { fixQuotes } from './quotes';
 import { dropUnused, type Resized, resizeProps } from './resize';
@@ -74,6 +74,8 @@ function drawCubemaps(map: string, game: Game, least: number, gloss: number | un
 }
 async function steps(g: Game, job: CompileJob, send: (e: CompileEvent) => void, files: () => Promise<Content>) {
   const base = job.map.replace(/\.vmf$/i, ''), name = path.basename(base), tool = (n: string) => path.join(g.bin, n + '.exe'), game = ['-game', g.dir];
+  // A map opened from the game's own .bsp keeps its name, and compiling would put it in place of the original.
+  const stock = [path.join(g.dir, 'maps', name + '.bsp'), base + '.bsp'].find((f) => existsSync(f) && shippedIn(g.dir)?.(f)); if (stock) return send({ type: 'done', ok: false, message: `${name} is one of the game's own maps. Save this map under another name, so the original stays as it is.` });
   // Programs of the user's own. What they read is not known, so nothing they had a part in is reused.
   const mine = job.tools ?? {}, own = (job.own ?? []).filter((x) => x.on), places = { base: path.resolve(base), name, maps: path.join(g.dir, 'maps'), game: g.dir, root: g.root }, more = (k: Tool) => splitArgs(job.more?.[k]).map((a) => fillIn(a, places)), fresh = own.length > 0 || Object.values(mine).some(Boolean);
   const use = (k: 'vbsp' | 'vvis' | 'vrad', args: string[], to = send) => run(mine[k] || tool(k), args, mine[k] ? path.dirname(mine[k]!) : g.bin, to);

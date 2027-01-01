@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeft, AlignVerticalJustifyCenter, ArrowDownToLine, ArrowUpFromLine, Box, ChevronDown, Magnet, MountainSnow, Paintbrush, Play, Search, SquarePlus, Maximize2, RotateCw, FlipHorizontal2, FlipVertical2, BringToFront, SendToBack, Crosshair, Layers2, Waves, X } from 'lucide-react';
 import type { Recovery } from '../api';
@@ -176,7 +176,11 @@ function Options({ ed, ui }: { ed: Editor; ui: Ui }) {
   const p = ed.prefs, t = ed.tool.id, h = ed.tools.select.h, o = p.shapeOpts, set = (x: Partial<typeof o>) => ed.set('shapeOpts', { ...o, ...x });
   const mat = <button type="button" className="btn mat" title={p.material} onClick={() => ui.open({ id: 'materials', arg: { value: p.material, onPick: (m: string) => ed.useMaterial(m) } })}><Thumb ed={ed} name={p.material} /><span>{p.material.split('/').pop()}</span></button>;
   const points = () => [...(ed.lib.fgd?.classes.values() ?? [])].filter((c) => c.kind !== 'baseclass' && !isBrushClass(c)).map((c) => c.name).sort();
-  return <div className="options" onWheel={(e) => { if (!e.deltaX && !e.shiftKey) e.currentTarget.scrollLeft += e.deltaY; }}>
+  return <OptBar of={t} end={<>
+    <Toggle on={p.snap} aria-label="Snap" tip={'Moves in whole grid steps.\nShift+W'} onClick={() => ed.set('snap', !p.snap)}><Magnet size={16} aria-hidden /><span>Snap</span></Toggle>
+    <span className="opt" title={'The size of one grid step in map units.\n[ and ]'}><Select aria-label="Grid size" value={String(p.grid)} options={[0.125, 0.25, 0.5, 1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024].map((n) => [String(n), String(n)])} onChange={(v) => ed.set('grid', +v)} /></span>
+    <Select aria-label="View layout" value={p.layout} options={[['single', '3D only'], ['split', 'Two views'], ['four', 'Four views']]} onChange={(v) => ed.set('layout', v as Layout)} />
+  </>}>
     {t === 'select' && <><Segment<Mode> label="Handles" value={h.fixed && h.mode !== 'rotate' && !(h.mode === 'resize' && h.scales) ? 'move' : h.mode} off={h.fixed ? { ...(h.scales ? {} : { resize: 'The game cannot resize this. Brushes and props with a Model Scale can be resized.' }), skew: 'Only brushes can be skewed.' } : undefined} options={[['move', 'Move'], ['resize', 'Resize'], ['rotate', 'Rotate'], ['skew', 'Skew']]} onChange={(m) => { h.back = null; h.mode = m; ed.redraw(); ed.notify(); }} />
       {h.mode === 'rotate' && ed.doc.selection.size > 0 && <><label className="opt around" title={'The point the selection turns around.\nIt can also be dragged in any view.'}><span>Turn around</span><Select value={h.around} options={[...h.arounds.map((k) => [k, k === 'origin' ? 'Origin' : 'Middle'] as [string, string]), ...(h.around === 'point' ? [['point', 'Picked point'] as [string, string]] : [])]} onChange={(k) => { if (k !== 'point') h.turnAround(k as 'origin' | 'middle'); }} /></label><IconButton icon={Crosshair} label="Pick the point to turn around" aria-pressed={!!h.placing} onClick={() => h.place(!h.placing)} /></>}
       <Toggle on={p.lock} disabled={ed.doc.selection.size > 0 && !ed.doc.selectedSolids().length} tip="Textures stay in place on a brush while it moves or turns." onClick={() => ed.set('lock', !p.lock)}>Texture lock</Toggle>
@@ -208,11 +212,24 @@ function Options({ ed, ui }: { ed: Editor; ui: Ui }) {
     {t === 'sprinkle' && <SprinkleOptions ed={ed} />}
     {t === 'path' && <PathOptions ed={ed} />}{t === 'curve' && <CurveOptions ed={ed} />}{t === 'barrier' && <BarrierOptions ed={ed} />}
     {t === 'area' && <><AreaPick ed={ed} /><Button disabled={!ed.doc.selection.size} title="Puts the area around what is selected." onClick={() => ed.tools.area.fit()}>Fit selection</Button><Button disabled={!ed.tools.area.box} onClick={() => ed.tools.area.set(null)}>Remove area</Button><Button kind="primary" icon={Play} disabled={!ed.tools.area.box} onClick={() => { ed.set('compile', { ...p.compile, part: true }); ui.open({ id: 'compile' }); }}>{ed.tools.area.picked.length > 1 ? 'Compile areas' : 'Compile area'}</Button></>}
-    <span className="grow" /><div className="optend">
-    <Toggle on={p.snap} aria-label="Snap" tip={'Moves in whole grid steps.\nShift+W'} onClick={() => ed.set('snap', !p.snap)}><Magnet size={16} aria-hidden /><span>Snap</span></Toggle>
-    <span className="opt" title={'The size of one grid step in map units.\n[ and ]'}><Select aria-label="Grid size" value={String(p.grid)} options={[0.125, 0.25, 0.5, 1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024].map((n) => [String(n), String(n)])} onChange={(v) => ed.set('grid', +v)} /></span>
-    <Select aria-label="View layout" value={p.layout} options={[['single', '3D only'], ['split', 'Two views'], ['four', 'Four views']]} onChange={(v) => ed.set('layout', v as Layout)} />
-  </div></div>;
+  </OptBar>;
+}
+/** The bar over the views. What does not fit is a click away, in rows below it. */
+function OptBar({ of, end, children }: { /** The tool it is for. */ of: string; end: ReactNode; children: ReactNode }) {
+  const bar = useRef<HTMLDivElement>(null), list = useRef<HTMLDivElement>(null), tail = useRef<HTMLDivElement>(null), more = useRef<HTMLButtonElement>(null), [tight, setTight] = useState(false), [open, setOpen] = useState(false);
+  const fit = () => {
+    const l = list.current, b = bar.current, e = tail.current; if (!l || !b || !e) return; const kids = [...l.children] as HTMLElement[], btn = more.current ? more.current.offsetWidth + 8 : 0;
+    const full = kids.reduce((n, k) => n + k.offsetWidth + 8, 8) > b.clientWidth - (e.offsetWidth - btn); setTight(full); if (!full) setOpen(false);
+  };
+  useLayoutEffect(fit);
+  useEffect(() => { const o = new ResizeObserver(fit); if (bar.current) o.observe(bar.current); return () => o.disconnect(); }, []);
+  useEffect(() => setOpen(false), [of]);
+  useEffect(() => {
+    if (!open) return; const out = (e: PointerEvent) => { if (!bar.current?.contains(e.target as Node) && !(e.target as Element).closest?.('.menu, [popover], dialog')) setOpen(false); }, key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); more.current?.focus(); } };
+    addEventListener('pointerdown', out, true); addEventListener('keydown', key, true); return () => { removeEventListener('pointerdown', out, true); removeEventListener('keydown', key, true); };
+  }, [open]);
+  return <div className="options" ref={bar}><div className="optroom"><div className={open ? 'optlist open' : 'optlist'} ref={list} onFocus={(e) => { const l = e.currentTarget; if (l.scrollTop) { l.scrollTop = 0; setOpen(true); } }}>{children}</div></div>
+    <div className="optend" ref={tail}>{tight && <button type="button" className="btn square" ref={more} aria-label="More options" title="Shows the options that do not fit here." aria-expanded={open} onClick={() => setOpen(!open)}><ChevronDown size={16} aria-hidden /></button>}{end}</div></div>;
 }
 const LAND: [TerrainMode, string, typeof Box, string][] = [['new', 'New', SquarePlus, 'Drag on the ground to make a flat piece of terrain.'], ['raise', 'Pull', ArrowUpFromLine, 'Pulls the ground up. Hold Ctrl to push instead.'], ['lower', 'Push', ArrowDownToLine, 'Pushes the ground down. Hold Ctrl to pull instead.'],
   ['smooth', 'Smooth', Waves, 'Evens out bumps while you drag. One click rounds a sharp corner into a curve as wide as the brush. Hold Shift with any brush to smooth.'], ['flatten', 'Flatten', AlignVerticalJustifyCenter, 'Levels the ground to the height where you start.'], ['rough', 'Roughen', MountainSnow, 'Adds natural bumps.'], ['paint', 'Paint', Paintbrush, 'Paints the second texture of a blend material. Hold Ctrl to erase.']];
